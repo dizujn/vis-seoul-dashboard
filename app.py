@@ -61,7 +61,6 @@ DAYS = ["월", "화", "수", "목", "금", "토", "일"]
 TIME_UNIT_OPTS = ["1시간당", "구간 합계"]  # 첫 항목이 기본값
 
 MAX_GU_C1 = 5  # 컨셉 1 최대 선택 자치구 수
-VAR_C1 = ["점포 수 변화", "개·폐업률 변화", "추정매출액 변화"]
 
 EOK = 1e8   # 억 원
 MAN = 1e4   # 만 명
@@ -156,6 +155,18 @@ st.markdown(
     }}
     .card-title {{ font-weight: 700; font-size: 1.05rem; margin: 6px 0 2px 0; color: {TEXT}; }}
     .card-sub {{ color: {MUTED}; font-size: 0.86rem; margin-bottom: 4px; }}
+    .note {{ color: {MUTED}; font-size: 0.82rem; margin: -6px 0 10px 2px; }}
+    .ov-sub {{ text-align: center; color: {MUTED}; font-size: 0.9rem; margin: -12px 0 18px; }}
+    .summary {{ background: {PANEL}; border: 1px solid {GRID}; border-radius: 12px; padding: 12px 18px; margin: 10px 0 14px; }}
+    .summary-title {{ font-weight: 700; color: {TEXT}; margin-bottom: 4px; }}
+    .summary-title span {{ font-weight: 400; color: {MUTED}; font-size: 0.85rem; }}
+    .summary ul {{ margin: 0; padding-left: 18px; }}
+    .summary li {{ font-size: 0.92rem; line-height: 1.7; color: {TEXT}; }}
+    .type-card {{ background: {PANEL}; border: 1px solid {GRID}; border-radius: 12px; padding: 14px 16px; height: 100%; }}
+    .type-name {{ font-weight: 800; font-size: 1.05rem; }}
+    .type-name span {{ font-weight: 500; font-size: 0.82rem; color: {MUTED}; margin-left: 6px; }}
+    .type-gus {{ font-size: 0.9rem; color: {TEXT}; margin: 6px 0 8px; line-height: 1.5; }}
+    .type-hint {{ font-size: 0.85rem; color: {MUTED}; line-height: 1.5; }}
     .guide {{
         background: #F6EEDF; border-radius: 8px; padding: 10px 14px; font-size: 0.9rem; color: {TEXT};
     }}
@@ -221,6 +232,7 @@ def load_data():
     df = pd.read_csv(DATA_PATH, encoding="utf-8-sig")
     df = df.drop_duplicates(["년분기", "자치구명"])
     df["분기"] = df["년분기"].map(yq_label)
+    df["순개업률"] = df["개업률"] - df["폐업률"]   # 개업률 − 폐업률 (%p)
     return df.sort_values(["년분기", "자치구명"]).reset_index(drop=True)
 
 
@@ -310,116 +322,6 @@ def seoul_map(selected):
     return fig
 
 
-def line_chart(df, gus, col, title, ytitle, unit, div=1.0, per_area=False, fmt=",.0f", height=360):
-    fig = go.Figure()
-    # 전체 자치구 평균: 분기마다 25개 자치구 값의 단순 평균 (선택과 무관하게 항상 표시)
-    v = df[col] / div
-    if per_area:
-        v = v / df["면적_km2"]
-    avg = df.assign(_v=v).groupby("년분기").agg(분기=("분기", "first"), v=("_v", "mean"))
-    fig.add_trace(go.Scatter(
-        x=avg["분기"], y=avg["v"], name=AVG_NAME, mode="lines",
-        line=dict(color=AVG_COLOR, width=3, dash="dash"),
-        hovertemplate=f"{AVG_NAME}  <b>%{{y:{fmt}}}</b> {unit}<extra></extra>",
-    ))
-    for g in gus:
-        sub = df[df["자치구명"] == g]
-        y = sub[col] / div
-        if per_area:
-            y = y / sub["면적_km2"]
-        fig.add_trace(go.Scatter(
-            x=sub["분기"], y=y, name=g, mode="lines+markers",
-            line=dict(color=GU_COLOR[g], width=2.6), marker=dict(size=5),
-            hovertemplate=f"{g}  <b>%{{y:{fmt}}}</b> {unit}<extra></extra>",
-        ))
-    style_fig(fig, title, height=height, xtitle="연도·분기", ytitle=f"{ytitle} ({unit})")
-    # 마우스 위치의 시점에 세로선 + 그 시점의 선택 자치구 수치를 한 상자에 표시
-    fig.update_layout(hovermode="x unified")
-    fig.update_yaxes(rangemode="tozero")  # Y축은 0에서 시작 (컨셉 3 막대그래프와 동일)
-    fig.update_xaxes(showspikes=True, spikemode="across", spikesnap="cursor",
-                     spikecolor=MUTED, spikethickness=1, spikedash="dot")
-    return fig
-
-
-def page_concept1():
-    section_title("① 자치구별 상권의 변화 비교")
-    st.markdown('<div class="question">서울시 자치구별 상권의 규모와 활력은 시간에 따라 어떻게 변화했는가?</div>',
-                unsafe_allow_html=True)
-
-    ss = st.session_state
-    if "c1_toggle" in ss:  # 직전 지도 클릭 반영
-        g = ss.pop("c1_toggle")
-        sel = list(ss["c1_gus"])
-        if g in sel:
-            sel.remove(g)
-        elif len(sel) >= MAX_GU_C1:
-            ss["c1_msg"] = f"최대 {MAX_GU_C1}개까지 선택할 수 있어요. 다른 자치구를 먼저 해제한 뒤 {g}를 선택하세요."
-        else:
-            sel.append(g)
-        ss["c1_gus"] = sel
-
-    left, right = st.columns([1, 1.45], gap="large")
-
-    # 자치구 선택: 지도 클릭으로만
-    with left:
-        card("자치구 선택", f"지도에서 자치구를 클릭해 추가·해제하세요 (최대 {MAX_GU_C1}개)")
-        event = st.plotly_chart(seoul_map(ss["c1_gus"]), key=f"c1_map_{ss['c1_map_v']}",
-                                on_select="rerun", selection_mode="points")
-        g = clicked_gu(event)
-        if g:
-            ss["c1_toggle"] = g
-            ss["c1_map_v"] += 1  # 차트 key를 바꿔 선택 상태를 초기화 → 같은 구 재클릭 시 해제 가능
-            st.rerun()
-        if msg := ss.pop("c1_msg", None):
-            st.warning(msg)
-        if ss["c1_gus"]:
-            st.button("선택 초기화", key="c1_reset", on_click=lambda: ss.update(c1_gus=[]))
-
-    # 변수 선택 + 그래프
-    with right:
-        card("변수 선택", f"점선은 {AVG_NAME}(분기마다 25개 자치구 값의 단순 평균)으로 항상 표시됩니다")
-        var = st.radio("변수", VAR_C1, horizontal=True, key="c1_var", label_visibility="collapsed")
-        per_area = False
-        if var != "개·폐업률 변화":
-            mode = st.radio("표시 기준", ["절대값", "면적 대비 (㎢당)"], horizontal=True, key="c1_mode")
-            per_area = mode.startswith("면적")
-
-        gus = ss["c1_gus"]
-        if not gus:
-            st.caption(f"지금은 {AVG_NAME}만 표시 중입니다. 왼쪽 지도에서 자치구를 클릭해 비교해 보세요.")
-
-        if var == "점포 수 변화":
-            if per_area:
-                fig = line_chart(DF, gus, "점포수", "1-1. 면적당 점포 수 변화", "면적당 점포 수", "개/㎢",
-                                 per_area=True, fmt=",.1f", height=430)
-            else:
-                fig = line_chart(DF, gus, "점포수", "1-1. 점포 수 변화", "점포 수", "개", height=430)
-            st.plotly_chart(fig, key="c1_stores")
-
-        elif var == "개·폐업률 변화":
-            # 같은 Y축 범위로 맞춰 두 그래프를 바로 비교할 수 있게 함
-            rates = DF[DF["자치구명"].isin(gus)][["개업률", "폐업률"]]
-            avg_rates = DF.groupby("년분기")[["개업률", "폐업률"]].mean()
-            lo = float(min(rates.min().min(), avg_rates.min().min())) if gus else float(avg_rates.min().min())
-            hi = float(max(rates.max().max(), avg_rates.max().max())) if gus else float(avg_rates.max().max())
-            pad = (hi - lo) * 0.08 or 0.2
-            for col, title, key in [("개업률", "1-2. 개업률 변화", "c1_open"),
-                                    ("폐업률", "1-3. 폐업률 변화", "c1_close")]:
-                fig = line_chart(DF, gus, col, title, col, "%", fmt=".2f", height=300)
-                fig.update_yaxes(range=[0, hi + pad])
-                st.plotly_chart(fig, key=key)
-            st.caption("두 그래프의 Y축 범위는 같습니다.")
-
-        else:
-            if per_area:
-                fig = line_chart(DF, gus, "총추정매출액", "1-4. 면적당 추정매출액 변화", "면적당 추정매출액",
-                                 "억 원/㎢", div=EOK, per_area=True, fmt=",.1f", height=430)
-            else:
-                fig = line_chart(DF, gus, "총추정매출액", "1-4. 추정매출액 변화", "추정매출액", "억 원",
-                                 div=EOK, height=430)
-            st.plotly_chart(fig, key="c1_sales")
-
-
 # ─────────────────────────────────────────────────────────────
 # 컨셉 2. 유동인구와 매출의 관계
 # ─────────────────────────────────────────────────────────────
@@ -457,140 +359,6 @@ def pooled_regression():
     p_ols = float(2 * t_dist.sf(abs(slope / se_ols), n - k))
     test = dict(se_cl=se_cl, p_cl=p_cl, df_cl=n_cl - 1, se_ols=se_ols, p_ols=p_ols)
     return d, by, float(slope), float(intercept), r, r2, test
-
-
-def page_concept2():
-    section_title("② 상권 활동과 매출의 관계")
-    st.markdown('<div class="question">유동인구가 많은 자치구일수록 상권의 매출도 높은가?</div>',
-                unsafe_allow_html=True)
-
-    ss = st.session_state
-    if "c2_click" in ss:  # 산점도/잔차 그래프 클릭 → 강조 토글 + 2-2 자치구 동기화
-        g = ss.pop("c2_click")
-        ss["c2_focus"] = None if ss["c2_focus"] == g else g
-        if ss["c2_focus"]:
-            ss["c2_gu"] = g
-
-    d, by, slope, intercept, r, r2, test = pooled_regression()
-    focus = ss["c2_focus"]
-    n_gu, n_q = d["자치구명"].nunique(), d["년분기"].nunique()
-
-    # 2-1 회귀분석
-    card("2-1. 회귀분석: 유동인구 → 추정매출액",
-         f"전체 기간({period_text()})의 자치구·분기 관측치를 하나로 묶은 단순 선형회귀")
-    m1, m2, m3, m4, m5 = st.columns(5)
-    m1.metric("상관계수 r", f"{r:.3f}")
-    m2.metric("결정계수 R²", f"{r2:.3f}")
-    m3.metric("회귀 기울기", f"{slope:,.2f}", help="유동인구 1만 명 증가 시 예측 추정매출 증가분(억 원)")
-    p = test["p_cl"]
-    m4.metric("기울기 유의확률 p", "< 0.001" if p < 0.001 else f"{p:.3f}",
-              delta="5% 수준 유의" if p < 0.05 else "5% 수준 유의하지 않음",
-              delta_color="normal" if p < 0.05 else "off",
-              help=(f"자치구별 군집 표준오차 기준 (표준오차 {test['se_cl']:.3f}, t분포 자유도 {test['df_cl']}). "
-                    f"같은 자치구가 {n_q}개 분기에 반복 관측되므로 관측치를 독립으로 보는 일반 OLS 검정"
-                    f"(p = {test['p_ols']:.1e})은 유의확률을 과소 추정합니다."))
-    m5.metric("관측치", f"{len(d):,}개", help=f"{n_gu}개 자치구 × {n_q}개 분기")
-
-    left, right = st.columns([1.15, 1], gap="large")
-    cd_cols = ["자치구명", "분기", "y", "pred", "resid"]
-    hover = ("<b>%{customdata[0]}</b> · %{customdata[1]}<br>유동인구: %{x:,.0f}만 명"
-             "<br>실제 매출: %{customdata[2]:,.0f}억 원<br>예측 매출: %{customdata[3]:,.0f}억 원"
-             "<br>잔차: %{customdata[4]:+,.0f}억 원<extra></extra>")
-
-    # 2-1-1 산점도 + 회귀선
-    with left:
-        fig = go.Figure()
-        # 자치구별 고유색: 한 자치구의 22개 분기 점이 하나의 클러스터로 보이도록
-        for g in by["자치구명"]:
-            sub = d[d["자치구명"] == g]
-            fig.add_trace(go.Scatter(
-                x=sub["x"], y=sub["y"], mode="markers", name=g, showlegend=False,
-                marker=dict(size=7, color=GU_COLOR[g], opacity=0.75 if focus is None else 0.15,
-                            line=dict(color=PANEL, width=0.6)),
-                customdata=sub[cd_cols].to_numpy(), hovertemplate=hover,
-            ))
-        xs = np.linspace(d["x"].min() * 0.95, d["x"].max() * 1.03, 50)
-        fig.add_trace(go.Scatter(x=xs, y=intercept + slope * xs, mode="lines", name="회귀선", showlegend=True,
-                                 line=dict(color=TEXT, width=2, dash="dash"), hoverinfo="skip"))
-        if focus is not None:
-            f = d[d["자치구명"] == focus].sort_values("년분기")
-            fig.add_trace(go.Scatter(
-                x=f["x"], y=f["y"], mode="lines+markers", name=focus,
-                line=dict(color=GU_COLOR[focus], width=1.2),
-                marker=dict(size=10, color=GU_COLOR[focus], line=dict(color=TEXT, width=1.5)),
-                customdata=f[cd_cols].to_numpy(), hovertemplate=hover,
-            ))
-        style_fig(fig, "2-1-1. 유동인구와 추정매출액", height=470,
-                  xtitle="분기 유동인구 (만 명)", ytitle="분기 추정매출액 (억 원)")
-        ev = st.plotly_chart(fig, key=f"c2_scatter_{ss['c2_v']}", on_select="rerun", selection_mode="points")
-        if (g := clicked_gu(ev)) is not None:
-            ss["c2_click"], ss["c2_v"] = g, ss["c2_v"] + 1
-            st.rerun()
-
-    # 2-1-2 자치구별 평균 잔차 (가는 선 = 분기별 최소~최대)
-    with right:
-        colors = [GU_COLOR[g] for g in by["자치구명"]]
-        opac = [1.0 if (focus is None or g == focus) else 0.35 for g in by["자치구명"]]
-        lines = [2.5 if g == focus else 0 for g in by["자치구명"]]
-        fig = go.Figure(go.Bar(
-            x=by["자치구명"], y=by["mean"],
-            marker=dict(color=colors, opacity=opac, line=dict(color=TEXT, width=lines)),
-            error_y=dict(type="data", symmetric=False, array=by["max"] - by["mean"],
-                         arrayminus=by["mean"] - by["min"], color=MUTED, thickness=1.1, width=2.5),
-            customdata=by[["자치구명", "mean", "min", "max"]].to_numpy(),
-            hovertemplate="<b>%{customdata[0]}</b><br>평균 잔차: %{customdata[1]:+,.0f}억 원"
-                          "<br>분기별 범위: %{customdata[2]:+,.0f} ~ %{customdata[3]:+,.0f}억 원<extra></extra>",
-        ))
-        fig.add_hline(y=0, line_color=MUTED, line_width=1)
-        style_fig(fig, "2-1-2. 자치구별 평균 회귀 잔차", height=470, legend=False,
-                  ytitle="평균 잔차 = 실제 − 예측 (억 원)")
-        fig.update_xaxes(tickangle=-50, tickfont=dict(size=11))
-        ev = st.plotly_chart(fig, key=f"c2_resid_{ss['c2_v']}", on_select="rerun", selection_mode="points")
-        if (g := clicked_gu(ev)) is not None:
-            ss["c2_click"], ss["c2_v"] = g, ss["c2_v"] + 1
-            st.rerun()
-
-    st.markdown(
-        f'<div class="guide"><b>해석 가이드</b> &nbsp; '
-        f'<b>양의 잔차</b>(0선 위): 실제 매출액이 회귀모형의 예측값보다 높음 &nbsp;·&nbsp; '
-        f'<b>음의 잔차</b>(0선 아래): 실제 매출액이 회귀모형의 예측값보다 낮음'
-        f'<br><span style="color:{MUTED}">점과 막대의 색은 자치구별 고유색이며, 마우스를 올리면 자치구명이 표시됩니다. 막대는 자치구별 {n_q}개 분기 잔차의 평균, 가는 선은 분기별 최소~최대 범위입니다. '
-        f'점이나 막대를 클릭하면 해당 자치구의 {n_q}개 분기가 강조되고 아래 2-2 그래프의 자치구로 설정됩니다.</span></div>',
-        unsafe_allow_html=True,
-    )
-
-    st.divider()
-
-    # 2-2 개별 자치구 지수 추이
-    card("2-2. 개별 자치구의 유동인구·추정매출액 변화",
-         "기준 분기 = 100으로 환산한 지수 · 두 지표가 기준 대비 몇 % 변했는지를 같은 눈금에서 비교")
-    c1, c2, _ = st.columns([1, 1, 2])
-    gu = c1.selectbox("자치구", GU_ORDER, key="c2_gu")
-    base_q = c2.selectbox("기준 분기", QUARTERS, format_func=yq_label, key="c2_base")
-    sub = DF[DF["자치구명"] == gu].set_index("년분기")
-    fig = go.Figure()
-    for col, name, color in [("총유동인구", "유동인구", FOOT_COLOR), ("총추정매출액", "추정매출액", SALES_COLOR)]:
-        idx = sub[col] / sub.loc[base_q, col] * 100
-        fig.add_trace(go.Scatter(
-            x=sub["분기"], y=idx, name=name, mode="lines+markers",
-            line=dict(color=color, width=3), marker=dict(size=6),
-            hovertemplate=f"{name}  <b>%{{y:.1f}}</b><extra></extra>",
-        ))
-    fig.add_hline(y=100, line_color=MUTED, line_dash="dot", line_width=1,
-                  annotation_text=f"기준 {yq_label(base_q)} = 100", annotation_font_color=MUTED)
-    style_fig(fig, f"{gu} 지수 추이", height=380, xtitle="연도·분기", ytitle="지수 (기준 분기 = 100)")
-    fig.update_layout(hovermode="x unified")
-    st.plotly_chart(fig, key="c2_index")
-
-    with st.expander("분석 시 유의사항"):
-        st.markdown(
-            f"- 전체 기간의 {len(d):,}개 관측치({n_gu}개 자치구 × {n_q}개 분기)를 하나의 회귀모형으로 분석합니다.\n"
-            "- 같은 자치구가 여러 분기에 반복 관측되어 관측치가 서로 독립이 아닙니다. 그래서 기울기 유의확률은 "
-            f"자치구별 군집 표준오차(자유도 {test['df_cl']})로 계산합니다. 일반 OLS 검정은 p값을 지나치게 작게 만듭니다.\n"
-            "- 회귀분석 결과는 변수 간 **연관성**을 나타내며 인과관계를 의미하지 않습니다.\n"
-            "- 자치구별 총량(규모)의 차이가 상관관계에 영향을 줄 수 있습니다.\n"
-            "- 회귀 잔차를 상권의 우수성이나 효율성으로 직접 해석하지 않습니다."
-        )
 
 
 # ─────────────────────────────────────────────────────────────
@@ -635,68 +403,608 @@ def pattern_bar(d, gus, cols, labels, title, xtitle, measure, mode, div, unit, h
     return fig
 
 
-def page_concept3():
-    section_title("③ 상권 활동의 시간적 패턴 비교")
-    st.markdown('<div class="question">자치구마다 상권 활동이 집중되는 시간대와 요일은 어떻게 다른가?</div>',
-                unsafe_allow_html=True)
+# ─────────────────────────────────────────────────────────────
+# 정책 지표 (공통 계산)
+# ─────────────────────────────────────────────────────────────
+LATEST, PREV_Y = QUARTERS[-1], QUARTERS[-5]          # 최신 분기, 전년 동기
+DIV_NEG, DIV_MID, DIV_POS = "#B8432F", "#F6EEE3", "#2F7F7A"
+DIVERGING = [[0, DIV_NEG], [0.5, DIV_MID], [1, DIV_POS]]     # 악화(−) ↔ 개선(+)
+HEAT = [[0, "#3E7C8C"], [0.5, "#FBF6EC"], [1, "#C8553D"]]   # 평균보다 낮음 ↔ 높음
+TYPE_TH = 1.0  # 시간 유형 판정 기준 (%p/시간)
+TYPE_COLOR = {"낮 집중형": "#E3A33B", "균형형": "#8C7B6B", "저녁·야간형": "#355070"}
+TYPE_HINT = {
+    "낮 집중형": "점심·업무시간 수요 중심 → 직장인 대상 상권 지원, 저녁·주말 공백 보완",
+    "균형형": "특정 시간 쏠림이 적음 → 생활밀착 업종 유지·지원",
+    "저녁·야간형": "저녁·야간 소비 중심 → 야간 보행 안전, 야간경제 프로그램",
+}
+QUAD_COLOR = {"핵심 상권형": "#E3A33B", "소비 전환 부족형": "#B8432F",
+              "목적 소비형": "#2F7F7A", "생활 상권형": "#8C7B6B"}
+VAR_C1 = ["순개업률", "점포 수", "추정매출액"]
+C1_MODES = ["지수 (기준 분기 = 100)", "절대값", "면적 대비 (㎢당)"]
+C2_PERIODS = [f"최근 1년 ({yq_label(PREV_Y)} → {yq_label(LATEST)})",
+              f"전체 기간 ({yq_label(QUARTERS[0])} → {yq_label(LATEST)})"]
+OV_IND = {  # 라벨: (컬럼, 단위, 표시형식, 설명)
+    "순개업률 (최근 4분기 평균)": ("순개업률", "%p", "+.2f", "개업률 − 폐업률, 0보다 낮으면 폐업이 더 많음"),
+    "추정매출액 전년 동기 대비": ("매출증감률", "%", "+.1f", f"{yq_label(LATEST)} ÷ {yq_label(PREV_Y)} − 1"),
+    "점포 수 전년 동기 대비": ("점포증감률", "%", "+.1f", f"{yq_label(LATEST)} ÷ {yq_label(PREV_Y)} − 1"),
+}
 
-    c1, c2, c3 = st.columns([1.3, 1.6, 1])
-    q = c1.select_slider("연도·분기", options=QUARTERS, format_func=yq_label, key="c3_q")
-    # 선택한 자치구 태그를 자치구 고유색으로 표시
-    tag_css = "".join(
-        f'.st-key-c3_gus [data-baseweb="tag"]:has([title="{g}"]) {{ background-color: {GU_COLOR[g]} !important; }}'
-        for g in GU_ORDER)
-    st.markdown(f'<style>{tag_css} .st-key-c3_gus [data-baseweb="tag"] * {{ color: #FFFFFF; }}</style>',
-                unsafe_allow_html=True)
-    gus = c2.multiselect("자치구 (최대 3개)", GU_ORDER, max_selections=3, key="c3_gus")
-    mode = c3.radio("표시 기준", ["구성비", "절대값"], horizontal=True, key="c3_mode")
-    if not gus:
-        st.caption(f"지금은 {AVG_NAME}만 표시 중입니다. 자치구를 선택해 비교해 보세요.")
-    d = DF[DF["년분기"] == q]
-    t_labels = [f"{lab}<br>({h}시간)" for (_, lab), h in zip(TIME_SLOTS, TIME_HOURS)]
-    d_labels = [f"{x}" for x in DAYS]
 
-    st.subheader("유동인구")
-    a, b = st.columns(2, gap="large")
+def fmt_eok(v):
+    """억 원 단위 값을 읽기 쉬운 문자열로"""
+    return f"{v / 1e4:+.2f}조 원" if abs(v) >= 1e4 else f"{v:+,.0f}억 원"
+
+
+def note(text):
+    st.markdown(f'<div class="note">{text}</div>', unsafe_allow_html=True)
+
+
+def per_hour_share(q, measure):
+    """해당 분기 자치구별 1시간당 구성비(%/시간)와 서울(25개 구 평균) 대비 편차"""
+    d = DF[DF["년분기"] == q].set_index("자치구명").reindex(GU_ORDER)
+    v = d[[f"시간대_{s}_{measure}" for s, _ in TIME_SLOTS]].to_numpy(float)
+    ph = v / v.sum(axis=1, keepdims=True) * 100 / TIME_HOURS
+    cols = [lab for _, lab in TIME_SLOTS]
+    return (pd.DataFrame(ph, index=GU_ORDER, columns=cols),
+            pd.DataFrame(ph - ph.mean(axis=0), index=GU_ORDER, columns=cols))
+
+
+def day_share(q, measure):
+    d = DF[DF["년분기"] == q].set_index("자치구명").reindex(GU_ORDER)
+    v = d[[f"{x}요일_{measure}" for x in DAYS]].to_numpy(float)
+    sh = v / v.sum(axis=1, keepdims=True) * 100
+    return pd.DataFrame(sh - sh.mean(axis=0), index=GU_ORDER, columns=DAYS)
+
+
+@st.cache_data
+def time_types(q):
+    """추정매출 1시간당 구성비의 서울 평균 대비 편차로 시간 유형 판정
+    점수 = (11–14 + 14–17) − (17–21 + 21–24), +1%p 초과 낮 집중형 / −1%p 미만 저녁·야간형"""
+    _, dev = per_hour_share(q, "추정매출액")
+    score = dev.iloc[:, 2] + dev.iloc[:, 3] - dev.iloc[:, 4] - dev.iloc[:, 5]
+    types = pd.Series(np.where(score > TYPE_TH, "낮 집중형",
+                               np.where(score < -TYPE_TH, "저녁·야간형", "균형형")), index=GU_ORDER)
+    return types, score
+
+
+@st.cache_data
+def seoul_kpi():
+    t = DF.groupby("년분기")[["개업점포수", "폐업점포수", "점포수", "총추정매출액"]].sum()
+    net = (t["개업점포수"] - t["폐업점포수"]) / t["점포수"] * 100
+    return dict(net=float(net[LATEST]), net_prev=float(net[QUARTERS[-2]]),
+                sales_yoy=float((t.loc[LATEST, "총추정매출액"] / t.loc[PREV_Y, "총추정매출액"] - 1) * 100),
+                store_yoy=float((t.loc[LATEST, "점포수"] / t.loc[PREV_Y, "점포수"] - 1) * 100))
+
+
+@st.cache_data
+def gu_indicators():
+    d = DF
+    cur = d[d["년분기"] == LATEST].set_index("자치구명")
+    prev = d[d["년분기"] == PREV_Y].set_index("자치구명")
+    out = pd.DataFrame({
+        "순개업률": d[d["년분기"].isin(QUARTERS[-4:])].groupby("자치구명")["순개업률"].mean(),
+        "매출증감률": (cur["총추정매출액"] / prev["총추정매출액"] - 1) * 100,
+        "점포증감률": (cur["점포수"] / prev["점포수"] - 1) * 100,
+        "유동인구증감률": (cur["총유동인구"] / prev["총유동인구"] - 1) * 100,
+    }).reindex(GU_ORDER)
+    _, by, *_ = pooled_regression()
+    out["매출격차"] = by.set_index("자치구명")["mean"].reindex(GU_ORDER)   # 억 원
+    out["시간유형"] = time_types(LATEST)[0].reindex(GU_ORDER)
+    out["사분면유형"] = quadrant()[0]["유형"].reindex(GU_ORDER)
+    return out
+
+
+@st.cache_data
+def quadrant():
+    """전체 기간 평균 유동인구·매출의 중앙값으로 4개 유형 분류"""
+    m = DF.groupby("자치구명")[["총유동인구", "총추정매출액"]].mean().reindex(GU_ORDER)
+    m["x"], m["y"] = m["총유동인구"] / MAN, m["총추정매출액"] / EOK
+    mx, my = float(m["x"].median()), float(m["y"].median())
+    m["유형"] = np.select([(m["x"] >= mx) & (m["y"] >= my), (m["x"] >= mx) & (m["y"] < my),
+                         (m["x"] < mx) & (m["y"] >= my)],
+                        ["핵심 상권형", "소비 전환 부족형", "목적 소비형"], "생활 상권형")
+    return m, mx, my
+
+
+def gu_summary(gus):
+    """선택 자치구 요약 문장 (정책 판단용)"""
+    ind = gu_indicators()
+    avg = ind["순개업률"].mean()
+    items = []
+    for g in gus:
+        r = ind.loc[g]
+        comp = "평균보다 양호" if r["순개업률"] > avg else "평균보다 나쁨"
+        items.append(
+            f'<li><b style="color:{GU_COLOR[g]}">{g}</b> &nbsp;최근 4분기 순개업률 <b>{r["순개업률"]:+.2f}%p</b>'
+            f' ({comp}) · 매출 전년 대비 <b>{r["매출증감률"]:+.1f}%</b> · 점포 <b>{r["점포증감률"]:+.1f}%</b>'
+            f' · 유동인구 대비 매출 격차 <b>{fmt_eok(r["매출격차"])}</b>'
+            f' · {r["사분면유형"]} · {r["시간유형"]}</li>')
+    st.markdown(f'<div class="summary"><div class="summary-title">선택 자치구 요약 '
+                f'<span>(25개 구 평균 순개업률 {avg:+.2f}%p · 기준 {yq_label(LATEST)})</span></div>'
+                f'<ul>{"".join(items)}</ul></div>', unsafe_allow_html=True)
+
+
+# ─────────────────────────────────────────────────────────────
+# 한눈에 보기 (요약 화면)
+# ─────────────────────────────────────────────────────────────
+def value_map(values, unit, fmt):
+    zmax = float(np.nanmax(np.abs(values))) or 1.0
+    fig = go.Figure(go.Choropleth(
+        geojson=GEOJSON, featureidkey="properties.SIG_KOR_NM", locations=GU_ORDER, z=values,
+        zmin=-zmax, zmax=zmax, colorscale=DIVERGING, marker_line_color=PANEL, marker_line_width=1.4,
+        colorbar=dict(title=dict(text=unit, font=dict(color=MUTED)), thickness=10, len=0.55,
+                      tickfont=dict(color=MUTED, size=11), outlinewidth=0),
+        hovertemplate=f"<b>%{{location}}</b><br>%{{z:{fmt}}}{unit}<extra></extra>",
+    ))
+    names = [g for g in GU_ORDER if g in CENTROIDS]
+    fig.add_trace(go.Scattergeo(
+        lon=[CENTROIDS[g][0] for g in names], lat=[CENTROIDS[g][1] for g in names], text=names,
+        mode="text", hoverinfo="skip", showlegend=False, textfont=dict(family=FONT, size=10, color=TEXT),
+    ))
+    fig.update_geos(fitbounds="locations", visible=False, bgcolor=BG, projection_type="mercator")
+    fig.update_layout(height=470, margin=dict(l=0, r=0, t=0, b=0), paper_bgcolor=BG,
+                      dragmode=False, font=dict(family=FONT))
+    return fig
+
+
+def ranking_bar(series, unit, fmt, title=None, height=470):
+    s = series.sort_values()
+    fig = go.Figure(go.Bar(
+        x=s.values, y=s.index, orientation="h",
+        marker=dict(color=[DIV_NEG if v < 0 else DIV_POS for v in s.values]),
+        text=[format(v, fmt) for v in s.values], textposition="outside", cliponaxis=False,
+        textfont=dict(size=10, color=MUTED),
+        hovertemplate=f"<b>%{{y}}</b>  %{{x:{fmt}}}{unit}<extra></extra>",
+    ))
+    fig.add_vline(x=0, line_color=MUTED, line_width=1)
+    avg = float(series.mean())
+    fig.add_vline(x=avg, line_color=AVG_COLOR, line_dash="dash", line_width=1.5,
+                  annotation_text=f"25개 구 평균 {format(avg, fmt)}", annotation_font_color=AVG_COLOR,
+                  annotation_position="top")
+    style_fig(fig, title, height=height, legend=False, xtitle=unit)
+    fig.update_yaxes(tickfont=dict(size=11, color=TEXT))
+    fig.update_xaxes(zeroline=False)
+    return fig
+
+
+def overview():
+    section_title("한눈에 보기")
+    st.markdown(f'<div class="ov-sub">기준 시점 {yq_label(LATEST)} · 전년 동기({yq_label(PREV_Y)}) 대비</div>',
+                unsafe_allow_html=True)
+    k = seoul_kpi()
+    _, c1, c2, c3, _ = st.columns([0.4, 3, 3, 3, 0.4])
+    c1.metric("서울 전체 순개업률", f"{k['net']:+.2f}%p", delta=f"{k['net'] - k['net_prev']:+.2f}%p 직전 분기 대비",
+              help="서울 전체 (개업 점포 − 폐업 점포) ÷ 전체 점포 × 100. 0보다 낮으면 폐업이 개업보다 많음")
+    c2.metric("서울 전체 추정매출액", f"{k['sales_yoy']:+.1f}%", help="전년 동기 대비 증감률 (서울 합계)")
+    c3.metric("서울 전체 점포 수", f"{k['store_yoy']:+.1f}%", help="전년 동기 대비 증감률 (서울 합계)")
+
+    ind = gu_indicators()
+    label = st.radio("지도·순위 지표", list(OV_IND), horizontal=True, key="ov_ind")
+    col, unit, fmt, desc = OV_IND[label]
+    left, right = st.columns([1.15, 1], gap="large")
+    with left:
+        card(f"자치구별 {label}", f"{desc} · 붉을수록 악화, 푸를수록 개선")
+        st.plotly_chart(value_map(ind[col].to_numpy(), unit, fmt), key="ov_map")
+    with right:
+        card("25개 자치구 순위", "아래로 갈수록 값이 낮음")
+        st.plotly_chart(ranking_bar(ind[col], unit, fmt), key="ov_rank")
+    out = ind.rename(columns={"순개업률": "순개업률_최근4분기평균(%p)", "매출증감률": "추정매출액_전년동기대비(%)",
+                              "점포증감률": "점포수_전년동기대비(%)", "유동인구증감률": "유동인구_전년동기대비(%)",
+                              "매출격차": "유동인구대비_매출격차(억원)", "시간유형": "시간유형", "사분면유형": "사분면유형"})
+    a, b = st.columns([3, 1])
     with a:
-        t_unit = st.radio("시간대 기준", TIME_UNIT_OPTS, horizontal=True, key="c3_ft_unit",
-                          help="시간대 구간 길이가 6·5·3·3·4·3시간으로 달라, 1시간당으로 환산하면 구간 길이 차이를 없앤 비교가 됩니다.")
-        st.plotly_chart(pattern_bar(d, gus, [f"시간대_{s}_유동인구" for s, _ in TIME_SLOTS], t_labels,
-                                    "3-1-1. 시간대별 유동인구" + (" (1시간당)" if t_unit == "1시간당" else ""),
-                                    "시간대", "유동인구", mode, MAN, "만 명",
-                                    hours=TIME_HOURS if t_unit == "1시간당" else None),
-                        key="c3_ft")
+        note(f"기준 {yq_label(LATEST)} · 지도·순위는 자치구별 값, 위 카드는 서울 합계 기준 · 추정매출은 실측이 아닌 추정치")
     with b:
-        st.caption("요일은 모두 하루 단위라 환산 없이 비교합니다.")
-        st.plotly_chart(pattern_bar(d, gus, [f"{x}요일_유동인구" for x in DAYS], d_labels,
-                                    "3-1-2. 요일별 유동인구", "요일", "유동인구", mode, MAN, "만 명"),
-                        key="c3_fd")
+        st.download_button("지표 표 내려받기 (CSV)", out.round(3).to_csv(index_label="자치구명").encode("utf-8-sig"),
+                           file_name=f"seoul_gu_indicators_{LATEST}.csv", mime="text/csv", key="ov_dl")
+
+
+# ─────────────────────────────────────────────────────────────
+# ① 상권 위축 진단
+# ─────────────────────────────────────────────────────────────
+def line_chart(df, gus, col, title, ytitle, unit, div=1.0, per_area=False, fmt=",.0f", height=360,
+               tozero=True, ref=None):
+    fig = go.Figure()
+    # 전체 자치구 평균: 분기마다 25개 자치구 값의 단순 평균 (선택과 무관하게 항상 표시)
+    v = df[col] / div
+    if per_area:
+        v = v / df["면적_km2"]
+    avg = df.assign(_v=v).groupby("년분기").agg(분기=("분기", "first"), v=("_v", "mean"))
+    fig.add_trace(go.Scatter(
+        x=avg["분기"], y=avg["v"], name=AVG_NAME, mode="lines",
+        line=dict(color=AVG_COLOR, width=3, dash="dash"),
+        hovertemplate=f"{AVG_NAME}  <b>%{{y:{fmt}}}</b> {unit}<extra></extra>",
+    ))
+    for g in gus:
+        sub = df[df["자치구명"] == g]
+        y = sub[col] / div
+        if per_area:
+            y = y / sub["면적_km2"]
+        fig.add_trace(go.Scatter(
+            x=sub["분기"], y=y, name=g, mode="lines+markers",
+            line=dict(color=GU_COLOR[g], width=2.6), marker=dict(size=5),
+            hovertemplate=f"{g}  <b>%{{y:{fmt}}}</b> {unit}<extra></extra>",
+        ))
+    style_fig(fig, title, height=height, xtitle="연도·분기", ytitle=f"{ytitle} ({unit})" if unit else ytitle)
+    # 마우스 위치의 시점에 세로선 + 그 시점의 선택 자치구 수치를 한 상자에 표시
+    fig.update_layout(hovermode="x unified")
+    if tozero:
+        fig.update_yaxes(rangemode="tozero")
+    if ref is not None:  # 기준선 (순개업률 0, 지수 100)
+        fig.add_hline(y=ref, line_color=TEXT, line_width=1.2, opacity=0.6)
+    fig.update_xaxes(showspikes=True, spikemode="across", spikesnap="cursor",
+                     spikecolor=MUTED, spikethickness=1, spikedash="dot")
+    return fig
+
+
+def index_df(col, base):
+    b = DF[DF["년분기"] == base].set_index("자치구명")[col]
+    return DF.assign(_idx=DF[col] / DF["자치구명"].map(b) * 100)
+
+
+def page_concept1():
+    section_title("① 상권 위축 진단")
+    st.markdown('<div class="question">어느 자치구의 상권이 위축되고 있는가?</div>', unsafe_allow_html=True)
+
+    ss = st.session_state
+    if "c1_toggle" in ss:  # 직전 지도 클릭 반영
+        g = ss.pop("c1_toggle")
+        sel = list(ss["c1_gus"])
+        if g in sel:
+            sel.remove(g)
+        elif len(sel) >= MAX_GU_C1:
+            ss["c1_msg"] = f"최대 {MAX_GU_C1}개까지 선택할 수 있어요. 다른 자치구를 먼저 해제한 뒤 {g}를 선택하세요."
+        else:
+            sel.append(g)
+        ss["c1_gus"] = sel
+
+    left, right = st.columns([1, 1.45], gap="large")
+    with left:
+        card("자치구 선택", f"지도에서 자치구를 클릭해 추가·해제하세요 (최대 {MAX_GU_C1}개)")
+        event = st.plotly_chart(seoul_map(ss["c1_gus"]), key=f"c1_map_{ss['c1_map_v']}",
+                                on_select="rerun", selection_mode="points")
+        g = clicked_gu(event)
+        if g:
+            ss["c1_toggle"] = g
+            ss["c1_map_v"] += 1
+            st.rerun()
+        if msg := ss.pop("c1_msg", None):
+            st.warning(msg)
+        if ss["c1_gus"]:
+            st.button("선택 초기화", key="c1_reset", on_click=lambda: ss.update(c1_gus=[]))
+
+    gus = ss["c1_gus"]
+    with right:
+        card("지표 선택", f"점선은 {AVG_NAME}(분기마다 25개 구 값의 단순 평균)으로 항상 표시됩니다")
+        var = st.radio("지표", VAR_C1, horizontal=True, key="c1_var", label_visibility="collapsed")
+        if not gus:
+            st.caption(f"지금은 {AVG_NAME}만 표시 중입니다. 왼쪽 지도에서 자치구를 클릭해 비교해 보세요.")
+
+        if var == "순개업률":
+            fig = line_chart(DF, gus, "순개업률", "1-1. 순개업률 (개업률 − 폐업률)", "순개업률", "%p",
+                             fmt="+.2f", height=430, tozero=False, ref=0)
+            st.plotly_chart(fig, key="c1_net")
+            note("0보다 아래면 그 분기에 폐업이 개업보다 많았다는 뜻입니다.")
+        else:
+            col = "점포수" if var == "점포 수" else "총추정매출액"
+            num = "1-2" if var == "점포 수" else "1-3"
+            m1, m2 = st.columns([2.2, 1])
+            mode = m1.radio("표시 기준", C1_MODES, horizontal=True, key="c1_mode")
+            if mode.startswith("지수"):
+                base = m2.selectbox("기준 분기", QUARTERS, format_func=yq_label, key="c1_base")
+                fig = line_chart(index_df(col, base), gus, "_idx", f"{num}. {var} 지수",
+                                 f"지수 (기준 {yq_label(base)} = 100)", "", fmt=".1f", height=430,
+                                 tozero=False, ref=100)
+                st.plotly_chart(fig, key=f"c1_{col}_idx")
+                note("지수는 기준 분기 대비 변화율입니다. 구 크기와 무관하게 늘었는지 줄었는지를 비교합니다. "
+                     "2021년은 코로나 영향 시기라 기준으로 쓰면 이후 증가가 커 보일 수 있습니다.")
+            else:
+                per_area = mode.startswith("면적")
+                if col == "점포수":
+                    unit, div, f = ("개/㎢", 1, ",.1f") if per_area else ("개", 1, ",.0f")
+                else:
+                    unit, div, f = ("억 원/㎢", EOK, ",.1f") if per_area else ("억 원", EOK, ",.0f")
+                title = f"{num}. {'면적당 ' if per_area else ''}{var}"
+                fig = line_chart(DF, gus, col, title, f"{'면적당 ' if per_area else ''}{var}", unit,
+                                 div=div, per_area=per_area, fmt=f, height=430)
+                st.plotly_chart(fig, key=f"c1_{col}_{'area' if per_area else 'abs'}")
+
+    if var == "순개업률":
+        with st.expander("개업률·폐업률 따로 보기"):
+            rates = DF[["개업률", "폐업률"]]
+            hi = float(rates.max().max()) * 1.06
+            a, b = st.columns(2, gap="large")
+            for ui, c, t, k in [(a, "개업률", "개업률", "c1_open"), (b, "폐업률", "폐업률", "c1_close")]:
+                with ui:
+                    fig = line_chart(DF, gus, c, t, c, "%", fmt=".2f", height=300)
+                    fig.update_yaxes(range=[0, hi])
+                    st.plotly_chart(fig, key=k)
+            st.caption("두 그래프의 Y축 범위는 같습니다.")
+
+    if gus:
+        gu_summary(gus)
+    sel_df = DF[DF["자치구명"].isin(gus)] if gus else DF
+    cols = ["년분기", "자치구명", "점포수", "개업률", "폐업률", "순개업률", "총유동인구", "총추정매출액", "면적_km2"]
+    note(f"기준 {period_text()} · 추정매출은 실측이 아닌 추정치")
+    st.download_button(f"{'선택 자치구' if gus else '전체 자치구'} 데이터 내려받기 (CSV)",
+                       sel_df[cols].to_csv(index=False).encode("utf-8-sig"),
+                       file_name="seoul_gu_selected.csv", mime="text/csv", key="c1_dl")
+
+
+# ─────────────────────────────────────────────────────────────
+# ② 소비 전환 신호
+# ─────────────────────────────────────────────────────────────
+def growth(base):
+    cur = DF[DF["년분기"] == LATEST].set_index("자치구명")
+    b = DF[DF["년분기"] == base].set_index("자치구명")
+    return pd.DataFrame({"x": (cur["총유동인구"] / b["총유동인구"] - 1) * 100,
+                         "y": (cur["총추정매출액"] / b["총추정매출액"] - 1) * 100}).reindex(GU_ORDER)
+
+
+def page_concept2():
+    section_title("② 소비 전환 신호")
+    st.markdown('<div class="question">사람은 오는데 소비로 이어지지 않는 자치구는 어디인가?</div>',
+                unsafe_allow_html=True)
+
+    ss = st.session_state
+    if "c2_click" in ss:  # 클릭 → 강조 토글 + 상세 그래프 자치구 동기화
+        g = ss.pop("c2_click")
+        ss["c2_focus"] = None if ss["c2_focus"] == g else g
+        if ss["c2_focus"]:
+            ss["c2_gu"] = g
+
+    def handle(ev):
+        if (g := clicked_gu(ev)) is not None:
+            ss["c2_click"], ss["c2_v"] = g, ss["c2_v"] + 1
+            st.rerun()
+
+    focus = ss["c2_focus"]
+    d, by, slope, intercept, r, r2, test = pooled_regression()
+    m, mx, my = quadrant()
+    n_q = d["년분기"].nunique()
+
+    # 2-1 사분면
+    left, right = st.columns([1.1, 1], gap="large")
+    with left:
+        fig = go.Figure()
+        xr = [m["x"].min() * 0.9, m["x"].max() * 1.05]
+        yr = [0, m["y"].max() * 1.08]
+        fig.add_shape(type="rect", x0=mx, x1=xr[1], y0=yr[0], y1=my, fillcolor="rgba(184,67,47,0.07)",
+                      line_width=0, layer="below")
+        fig.add_vline(x=mx, line_color=MUTED, line_dash="dot", line_width=1)
+        fig.add_hline(y=my, line_color=MUTED, line_dash="dot", line_width=1)
+        for name, color in QUAD_COLOR.items():
+            sub = m[m["유형"] == name]
+            fig.add_trace(go.Scatter(
+                x=sub["x"], y=sub["y"], mode="markers+text", name=name, text=sub.index,
+                textposition="top center", textfont=dict(size=10, color=MUTED),
+                marker=dict(size=[16 if g == focus else 11 for g in sub.index], color=color,
+                            opacity=[1 if focus is None or g == focus else 0.35 for g in sub.index],
+                            line=dict(color=[TEXT if g == focus else PANEL for g in sub.index],
+                                      width=[2.5 if g == focus else 1 for g in sub.index])),
+                customdata=np.column_stack([sub.index, sub["유형"]]),
+                hovertemplate="<b>%{customdata[0]}</b> · %{customdata[1]}<br>평균 유동인구 %{x:,.0f}만 명"
+                              "<br>평균 매출 %{y:,.0f}억 원<extra></extra>",
+            ))
+        for txt, xa, ya, xan, yan in [("핵심 상권형", 1, 1, "right", "top"), ("소비 전환 부족형", 1, 0, "right", "bottom"),
+                                      ("목적 소비형", 0, 1, "left", "top"), ("생활 상권형", 0, 0, "left", "bottom")]:
+            fig.add_annotation(x=xa, y=ya, xref="paper", yref="paper", text=f"<b>{txt}</b>", showarrow=False,
+                               xanchor=xan, yanchor=yan, font=dict(size=11, color=QUAD_COLOR[txt]))
+        style_fig(fig, "2-1. 유동인구 × 매출 사분면", height=470,
+                  xtitle="분기 평균 유동인구 (만 명)", ytitle="분기 평균 추정매출액 (억 원)")
+        fig.update_xaxes(range=xr)
+        fig.update_yaxes(range=yr)
+        handle(st.plotly_chart(fig, key=f"c2_quad_{ss['c2_v']}", on_select="rerun", selection_mode="points"))
+        note(f"점선 = 25개 구 중앙값 · {period_text()} 평균 · 붉은 영역이 <b>소비 전환 부족형</b>"
+             f"({', '.join(m.index[m['유형'] == '소비 전환 부족형'])})")
+
+    # 2-2 유동인구 대비 매출 격차
+    with right:
+        colors = [GU_COLOR[g] for g in by["자치구명"]]
+        opac = [1.0 if (focus is None or g == focus) else 0.35 for g in by["자치구명"]]
+        lines = [2.5 if g == focus else 0 for g in by["자치구명"]]
+        fig = go.Figure(go.Bar(
+            x=by["자치구명"], y=by["mean"],
+            marker=dict(color=colors, opacity=opac, line=dict(color=TEXT, width=lines)),
+            error_y=dict(type="data", symmetric=False, array=by["max"] - by["mean"],
+                         arrayminus=by["mean"] - by["min"], color=MUTED, thickness=1.1, width=2.5),
+            customdata=by[["자치구명", "mean", "min", "max"]].to_numpy(),
+            hovertemplate="<b>%{customdata[0]}</b><br>평균 격차: %{customdata[1]:+,.0f}억 원"
+                          "<br>분기별 범위: %{customdata[2]:+,.0f} ~ %{customdata[3]:+,.0f}억 원<extra></extra>",
+        ))
+        fig.add_hline(y=0, line_color=MUTED, line_width=1)
+        style_fig(fig, "2-2. 유동인구 대비 매출 격차", height=470, legend=False,
+                  ytitle="실제 매출 − 유동인구로 예측한 매출 (억 원)")
+        fig.update_xaxes(tickangle=-50, tickfont=dict(size=11))
+        handle(st.plotly_chart(fig, key=f"c2_resid_{ss['c2_v']}", on_select="rerun", selection_mode="points"))
+        note(f"평균 회귀 잔차 · 막대 = {n_q}개 분기 평균, 가는 선 = 분기별 최소~최대 · "
+             "<b>우열이 아니라</b> 유동인구 외 요인(업무지구, 업종 구성 등)의 크기")
 
     st.divider()
-    st.subheader("추정매출액")
-    a, b = st.columns(2, gap="large")
-    with a:
-        t_unit = st.radio("시간대 기준", TIME_UNIT_OPTS, horizontal=True, key="c3_st_unit",
-                          help="시간대 구간 길이가 6·5·3·3·4·3시간으로 달라, 1시간당으로 환산하면 구간 길이 차이를 없앤 비교가 됩니다.")
-        st.plotly_chart(pattern_bar(d, gus, [f"시간대_{s}_추정매출액" for s, _ in TIME_SLOTS], t_labels,
-                                    "3-2-1. 시간대별 추정매출액" + (" (1시간당)" if t_unit == "1시간당" else ""),
-                                    "시간대", "추정매출액", mode, EOK, "억 원",
-                                    hours=TIME_HOURS if t_unit == "1시간당" else None),
-                        key="c3_st")
-    with b:
-        st.caption("요일은 모두 하루 단위라 환산 없이 비교합니다.")
-        st.plotly_chart(pattern_bar(d, gus, [f"{x}요일_추정매출액" for x in DAYS], d_labels,
-                                    "3-2-2. 요일별 추정매출액", "요일", "추정매출액", mode, EOK, "억 원"),
-                        key="c3_sd")
 
-    st.markdown(
-        '<div class="guide">구성비는 각 자치구의 해당 분기 총량을 기준으로 시간대별·요일별로 각각 계산합니다. '
-        f'빗금 막대인 <b>{AVG_NAME}</b>은 25개 자치구의 구성비(또는 절대값)를 단순 평균한 값입니다. '
-        '<b>구성비</b>는 활동이 언제 집중되는지(패턴)를, <b>절대값</b>은 활동 규모를 보여줍니다. '
-        '시간대 그래프의 <b>1시간당</b>은 구간 값을 구간 길이(6·5·3·3·4·3시간)로 나눈 값으로, '
-        '구간 길이가 다른 시간대끼리 활동 강도를 공정하게 비교할 때 씁니다.</div>',
-        unsafe_allow_html=True,
-    )
+    # 2-3 증감률 산점도 + 2-4 선택 구 지수
+    left, right = st.columns([1.1, 1], gap="large")
+    with left:
+        period = st.radio("비교 기간", C2_PERIODS, horizontal=True, key="c2_period")
+        base = PREV_Y if period == C2_PERIODS[0] else QUARTERS[0]
+        gr = growth(base)
+        lo = float(min(gr["x"].min(), gr["y"].min())) - 2
+        hi = float(max(gr["x"].max(), gr["y"].max())) + 2
+        fig = go.Figure()
+        fig.add_trace(go.Scatter(x=[lo, hi], y=[lo, hi], mode="lines", name="유동인구와 같은 비율로 변한 선",
+                                 line=dict(color=MUTED, dash="dash", width=1.2), hoverinfo="skip"))
+        fig.add_trace(go.Scatter(
+            x=gr["x"], y=gr["y"], mode="markers+text", text=gr.index, textposition="top center",
+            textfont=dict(size=10, color=MUTED), showlegend=False,
+            marker=dict(size=[16 if g == focus else 10 for g in gr.index], color=[GU_COLOR[g] for g in gr.index],
+                        line=dict(color=[TEXT if g == focus else PANEL for g in gr.index],
+                                  width=[2.5 if g == focus else 1 for g in gr.index])),
+            customdata=gr.index.to_numpy(),
+            hovertemplate="<b>%{customdata}</b><br>유동인구 %{x:+.1f}%<br>매출 %{y:+.1f}%<extra></extra>",
+        ))
+        fig.add_hline(y=0, line_color=GRID, line_width=1)
+        fig.add_vline(x=0, line_color=GRID, line_width=1)
+        fig.add_annotation(x=0.98, y=0.04, xref="paper", yref="paper", showarrow=False, xanchor="right",
+                           text="대각선 아래 = 유동인구 변화에 비해 매출이 덜 늘거나 더 줄어듦",
+                           font=dict(size=11, color=DIV_NEG))
+        style_fig(fig, "2-3. 유동인구 증감률 × 매출 증감률", height=430,
+                  xtitle="유동인구 증감률 (%)", ytitle="추정매출액 증감률 (%)")
+        handle(st.plotly_chart(fig, key=f"c2_growth_{ss['c2_v']}", on_select="rerun", selection_mode="points"))
+
+    with right:
+        c1, c2 = st.columns(2)
+        gu = c1.selectbox("자치구", GU_ORDER, key="c2_gu")
+        base_q = c2.selectbox("기준 분기", QUARTERS, format_func=yq_label, key="c2_base")
+        sub = DF[DF["자치구명"] == gu].set_index("년분기")
+        fig = go.Figure()
+        for col, name, color in [("총유동인구", "유동인구", FOOT_COLOR), ("총추정매출액", "추정매출액", SALES_COLOR)]:
+            fig.add_trace(go.Scatter(
+                x=sub["분기"], y=sub[col] / sub.loc[base_q, col] * 100, name=name, mode="lines+markers",
+                line=dict(color=color, width=3), marker=dict(size=6),
+                hovertemplate=f"{name}  <b>%{{y:.1f}}</b><extra></extra>",
+            ))
+        fig.add_hline(y=100, line_color=MUTED, line_dash="dot", line_width=1,
+                      annotation_text=f"기준 {yq_label(base_q)} = 100", annotation_font_color=MUTED)
+        style_fig(fig, f"2-4. {gu} 유동인구·매출 지수", height=376, xtitle="연도·분기",
+                  ytitle="지수 (기준 분기 = 100)")
+        fig.update_layout(hovermode="x unified")
+        st.plotly_chart(fig, key="c2_index")
+    st.markdown('<div class="guide">점이나 막대를 클릭하면 세 그래프에서 해당 자치구가 강조되고 2-4 상세 그래프의 '
+                '자치구로 설정됩니다. 다시 클릭하면 강조가 해제됩니다.</div>', unsafe_allow_html=True)
+    if focus:
+        gu_summary([focus])
+
+    # 분석 방법·통계 검정 (펼쳐 보기)
+    with st.expander("분석 방법과 통계 검정 (회귀분석)"):
+        n_gu = d["자치구명"].nunique()
+        m1, m2, m3, m4, m5 = st.columns(5)
+        m1.metric("상관계수 r", f"{r:.3f}")
+        m2.metric("결정계수 R²", f"{r2:.3f}")
+        m3.metric("회귀 기울기", f"{slope:,.2f}", help="유동인구 1만 명 증가 시 예측 추정매출 증가분(억 원)")
+        p = test["p_cl"]
+        m4.metric("기울기 유의확률 p", "< 0.001" if p < 0.001 else f"{p:.3f}",
+                  delta="5% 수준 유의" if p < 0.05 else "5% 수준 유의하지 않음",
+                  delta_color="normal" if p < 0.05 else "off",
+                  help=(f"자치구별 군집 표준오차 기준 (표준오차 {test['se_cl']:.3f}, t분포 자유도 {test['df_cl']}). "
+                        f"관측치를 독립으로 보는 일반 OLS 검정(p = {test['p_ols']:.1e})은 유의확률을 과소 추정합니다."))
+        m5.metric("관측치", f"{len(d):,}개", help=f"{n_gu}개 자치구 × {n_q}개 분기")
+        cd_cols = ["자치구명", "분기", "y", "pred", "resid"]
+        hover = ("<b>%{customdata[0]}</b> · %{customdata[1]}<br>유동인구: %{x:,.0f}만 명"
+                 "<br>실제 매출: %{customdata[2]:,.0f}억 원<br>예측 매출: %{customdata[3]:,.0f}억 원"
+                 "<br>잔차: %{customdata[4]:+,.0f}억 원<extra></extra>")
+        fig = go.Figure()
+        for g in by["자치구명"]:
+            sub = d[d["자치구명"] == g]
+            fig.add_trace(go.Scatter(
+                x=sub["x"], y=sub["y"], mode="markers", name=g, showlegend=False,
+                marker=dict(size=7, color=GU_COLOR[g], opacity=0.75 if focus is None else 0.15,
+                            line=dict(color=PANEL, width=0.6)),
+                customdata=sub[cd_cols].to_numpy(), hovertemplate=hover,
+            ))
+        xs = np.linspace(d["x"].min() * 0.95, d["x"].max() * 1.03, 50)
+        fig.add_trace(go.Scatter(x=xs, y=intercept + slope * xs, mode="lines", name="회귀선",
+                                 line=dict(color=TEXT, width=2, dash="dash"), hoverinfo="skip"))
+        if focus is not None:
+            f = d[d["자치구명"] == focus].sort_values("년분기")
+            fig.add_trace(go.Scatter(
+                x=f["x"], y=f["y"], mode="lines+markers", name=focus,
+                line=dict(color=GU_COLOR[focus], width=1.2),
+                marker=dict(size=10, color=GU_COLOR[focus], line=dict(color=TEXT, width=1.5)),
+                customdata=f[cd_cols].to_numpy(), hovertemplate=hover,
+            ))
+        style_fig(fig, f"전체 {len(d):,}개 관측치 산점도와 회귀선", height=420,
+                  xtitle="분기 유동인구 (만 명)", ytitle="분기 추정매출액 (억 원)")
+        st.plotly_chart(fig, key="c2_scatter")
+        st.markdown(
+            f"- 전체 기간의 {len(d):,}개 관측치({n_gu}개 자치구 × {n_q}개 분기)를 하나의 OLS 회귀로 추정하고, "
+            f"유의성 검정만 자치구별 군집 표준오차(자유도 {test['df_cl']})로 계산합니다.\n"
+            "- 같은 자치구가 반복 관측되어(점이 구별로 뭉침) 일반 OLS 검정은 p값을 지나치게 작게 만듭니다.\n"
+            "- 2-2의 격차는 이 회귀의 잔차를 자치구별로 평균한 값입니다.\n"
+            "- 회귀분석 결과는 **연관성**이며 인과관계를 의미하지 않습니다. 사분면 기준(중앙값)도 상대적 구분입니다."
+        )
+
+
+# ─────────────────────────────────────────────────────────────
+# ③ 상권 유형과 처방
+# ─────────────────────────────────────────────────────────────
+def heatmap(z, row_labels, title, unit, height):
+    zmax = float(np.abs(z.to_numpy()).max()) or 1.0
+    fig = go.Figure(go.Heatmap(
+        z=z.to_numpy(), x=list(z.columns), y=row_labels, colorscale=HEAT, zmin=-zmax, zmax=zmax,
+        text=z.to_numpy(), texttemplate="%{text:+.1f}", textfont=dict(size=10),
+        xgap=2, ygap=2, colorbar=dict(title=dict(text=unit, font=dict(color=MUTED)), thickness=10, len=0.5,
+                                      tickfont=dict(color=MUTED, size=10), outlinewidth=0),
+        hovertemplate="<b>%{y}</b> · %{x}<br>서울 평균 대비 %{z:+.2f}" + unit + "<extra></extra>",
+    ))
+    style_fig(fig, title, height=height, legend=False)
+    fig.update_yaxes(autorange="reversed", showgrid=False, tickfont=dict(size=11, color=TEXT))
+    fig.update_xaxes(side="top", showgrid=False, tickfont=dict(size=11, color=TEXT))
+    return fig
+
+
+def page_concept3():
+    section_title("③ 상권 유형과 처방")
+    st.markdown('<div class="question">자치구별 상권은 어떤 시간 유형이며, 어떤 지원이 맞는가?</div>',
+                unsafe_allow_html=True)
+
+    c1, c2 = st.columns([1.4, 1])
+    q = c1.select_slider("연도·분기", options=QUARTERS, format_func=yq_label, key="c3_q")
+    measure = c2.radio("히트맵 지표", ["추정매출액", "유동인구"], horizontal=True, key="c3_measure")
+
+    types, score = time_types(q)
+    order = score.sort_values(ascending=False).index.tolist()          # 낮 집중 → 야간 순
+    rows = [f"{g} · {types[g]}" for g in order]
+    _, tdev = per_hour_share(q, measure)
+    ddev = day_share(q, measure)
+    h = 25 * 24 + 110
+
+    a, b = st.columns([1.15, 1], gap="large")
+    with a:
+        st.plotly_chart(heatmap(tdev.loc[order], rows, f"3-1. 시간대별 1시간당 {measure} (서울 평균 대비)",
+                                "%p/시간", h), key="c3_heat_t")
+    with b:
+        st.plotly_chart(heatmap(ddev.loc[order], rows, f"3-2. 요일별 {measure} 구성비 (서울 평균 대비)",
+                                "%p", h), key="c3_heat_d")
+    note(f"기준 {yq_label(q)} · 붉을수록 서울 평균보다 그 시간·요일에 더 몰림, 푸를수록 덜 몰림 · "
+         "시간대는 구간 길이(6·5·3·3·4·3시간)로 나눈 1시간당 구성비 · 행 순서와 유형은 추정매출 기준")
+
+    # 유형별 카드
+    cols = st.columns(3, gap="medium")
+    for col, t in zip(cols, ["낮 집중형", "균형형", "저녁·야간형"]):
+        gl = [g for g in order if types[g] == t]
+        col.markdown(
+            f'<div class="type-card"><div class="type-name" style="color:{TYPE_COLOR[t]}">{t} '
+            f'<span>{len(gl)}개 구</span></div><div class="type-gus">{", ".join(gl) or "-"}</div>'
+            f'<div class="type-hint">{TYPE_HINT[t]}</div></div>', unsafe_allow_html=True)
+    note(f"유형 기준: 추정매출 1시간당 구성비의 서울 평균 대비 편차로 (11–17시 합) − (17–24시 합)이 "
+         f"+{TYPE_TH:.0f}%p 초과면 낮 집중형, −{TYPE_TH:.0f}%p 미만이면 저녁·야간형 · 정책 제안은 참고용 예시")
+
+    # 상세 비교 (기존 막대그래프)
+    with st.expander("선택 자치구 상세 비교 (막대그래프)"):
+        tag_css = "".join(
+            f'.st-key-c3_gus [data-baseweb="tag"]:has([title="{g}"]) {{ background-color: {GU_COLOR[g]} !important; }}'
+            for g in GU_ORDER)
+        st.markdown(f'<style>{tag_css} .st-key-c3_gus [data-baseweb="tag"] * {{ color: #FFFFFF; }}</style>',
+                    unsafe_allow_html=True)
+        x1, x2 = st.columns([2, 1])
+        gus = x1.multiselect("자치구 (최대 3개)", GU_ORDER, max_selections=3, key="c3_gus")
+        mode = x2.radio("표시 기준", ["구성비", "절대값"], horizontal=True, key="c3_mode")
+        d = DF[DF["년분기"] == q]
+        t_labels = [f"{lab}<br>({hh}시간)" for (_, lab), hh in zip(TIME_SLOTS, TIME_HOURS)]
+        for kind, div, unit, num, ku in [("유동인구", MAN, "만 명", "3-3", "c3_ft"), ("추정매출액", EOK, "억 원", "3-4", "c3_st")]:
+            p1, p2 = st.columns(2, gap="large")
+            with p1:
+                t_unit = st.radio(f"{kind} 시간대 기준", TIME_UNIT_OPTS, horizontal=True, key=f"{ku}_unit")
+                st.plotly_chart(pattern_bar(d, gus, [f"시간대_{s}_{kind}" for s, _ in TIME_SLOTS], t_labels,
+                                            f"{num}-1. 시간대별 {kind}" + (" (1시간당)" if t_unit == "1시간당" else ""),
+                                            "시간대", kind, mode, div, unit,
+                                            hours=TIME_HOURS if t_unit == "1시간당" else None), key=ku)
+            with p2:
+                st.caption("요일은 모두 하루 단위라 환산 없이 비교합니다.")
+                st.plotly_chart(pattern_bar(d, gus, [f"{x}요일_{kind}" for x in DAYS], DAYS,
+                                            f"{num}-2. 요일별 {kind}", "요일", kind, mode, div, unit),
+                                key=f"{ku}_d")
+        st.caption(f"빗금 막대는 {AVG_NAME}(25개 구 단순 평균)입니다.")
 
 
 # ─────────────────────────────────────────────────────────────
@@ -704,9 +1012,10 @@ def page_concept3():
 # ─────────────────────────────────────────────────────────────
 # 위젯 기본값 + 페이지 전환 시에도 선택값 유지 (Streamlit은 화면에 없는 위젯 상태를 지우므로 재할당)
 DEFAULTS = {
-    "c1_gus": [], "c1_var": VAR_C1[0], "c1_mode": "절대값", "c1_map_v": 0,
-    "c2_gu": "강남구", "c2_base": QUARTERS[0], "c2_focus": None, "c2_v": 0,
-    "c3_q": QUARTERS[-1], "c3_gus": [], "c3_mode": "구성비",
+    "ov_ind": list(OV_IND)[0],
+    "c1_gus": [], "c1_var": VAR_C1[0], "c1_mode": C1_MODES[0], "c1_base": QUARTERS[0], "c1_map_v": 0,
+    "c2_gu": "강남구", "c2_base": QUARTERS[0], "c2_focus": None, "c2_v": 0, "c2_period": C2_PERIODS[0],
+    "c3_q": QUARTERS[-1], "c3_measure": "추정매출액", "c3_gus": [], "c3_mode": "구성비",
     "c3_ft_unit": TIME_UNIT_OPTS[0], "c3_st_unit": TIME_UNIT_OPTS[0],
 }
 for _k, _v in DEFAULTS.items():
@@ -748,9 +1057,9 @@ ICON_PATTERN = (
     "</svg>"
 )
 NAV = [
-    ("c1", "① 자치구별 상권 변화", "점포 수 · 개업률 · 폐업률 · 매출 추이", ICON_TREND, page_concept1),
-    ("c2", "② 유동인구 × 매출 관계", "산점도 · 회귀 잔차 · 지수 추이", ICON_RELATION, page_concept2),
-    ("c3", "③ 시간대·요일 패턴", "시간대별 · 요일별 구성비 비교", ICON_PATTERN, page_concept3),
+    ("c1", "① 상권 위축 진단", "순개업률 · 점포 수 · 매출 추이", ICON_TREND, page_concept1),
+    ("c2", "② 소비 전환 신호", "사분면 · 매출 격차 · 증감률 비교", ICON_RELATION, page_concept2),
+    ("c3", "③ 상권 유형과 처방", "시간대·요일 히트맵 · 유형별 제안", ICON_PATTERN, page_concept3),
 ]
 
 
@@ -846,8 +1155,8 @@ def hero():
             <div class="hero-question">
               <div class="hero-q-mark">Q</div>
               <div class="hero-q-text">
-                서울시 자치구별 상권은 시간에 따라 <mark>어떻게 변해 왔고</mark>,<br>
-                유동인구·매출·활동 시간대에서 자치구마다 <mark>어떤 차이</mark>를 보이는가?
+                상권 지원이 <mark>우선 필요한 자치구</mark>는 어디이고,<br>
+                각 구에는 <mark>어떤 유형의 지원</mark>이 맞는가?
               </div>
             </div>
           </div>
@@ -861,7 +1170,8 @@ def hero():
 st.session_state["page"] = st.session_state.get("page", "c1")
 nav_css()
 hero()
-st.markdown('<div class="nav-prompt"><div class="nav-prompt-sub">버튼을 누르면 아래에 해당 분석이 펼쳐집니다</div></div>',
+overview()
+st.markdown('<div class="nav-prompt"><div class="nav-prompt-sub">진단 → 원인 신호 → 처방 순서로 살펴보세요. 버튼을 누르면 아래에 해당 분석이 펼쳐집니다</div></div>',
             unsafe_allow_html=True)
 _, *nav_cols, _ = st.columns([0.8, 3, 3, 3, 0.8], gap="small")
 for col, (key, label, _, _, _) in zip(nav_cols, NAV):
