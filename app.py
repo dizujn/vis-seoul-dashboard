@@ -132,6 +132,15 @@ st.markdown(
     @keyframes cue {{ 0%, 100% {{ transform: translateY(0); opacity: .55; }}
                       50% {{ transform: translateY(6px); opacity: 1; }} }}
 
+    /* ── 구역 연결 화살표 (넓은 쉐브론 띠) ── */
+    .sec-arrow {{ position: relative; height: 110px; margin: 88px 0 52px; }}   /* 위아래 여백 넉넉히 */
+    .sec-arrow svg {{ position: absolute; inset: 0; width: 100%; height: 100%; }}
+    .sec-arrow-label {{
+        position: absolute; left: 0; right: 0; top: 30px; text-align: center;
+        font-size: 1.02rem; font-weight: 700; color: #8E3A26; letter-spacing: -0.01em;
+    }}
+    .sec-arrow-sub {{ display: block; font-size: 0.82rem; font-weight: 500; color: #A0614C; margin-top: 2px; }}
+
     /* ── 컨셉 선택 안내 ── */
     .nav-prompt {{ text-align: center; margin: 56px 0 16px; }}
     .nav-prompt-title {{ font-size: 1.25rem; font-weight: 750; color: {TEXT}; }}
@@ -141,6 +150,10 @@ st.markdown(
     .section-title {{
         text-align: center; font-size: 1.75rem; font-weight: 750; color: {TEXT};
         letter-spacing: -0.02em; margin: 4.5rem 0 1.5rem;
+    }}
+    .tab-title {{
+        text-align: center; font-size: 1.2rem; font-weight: 700; color: {TEXT};
+        letter-spacing: -0.01em; margin: 0.3rem 0 0.6rem;
     }}
     .section-title::after {{
         content: ""; display: block; width: 44px; height: 3px; border-radius: 3px;
@@ -285,8 +298,32 @@ def clicked_gu(event):
     return None
 
 
-def section_title(text):
-    st.markdown(f'<div class="section-title">{text}</div>', unsafe_allow_html=True)
+def section_arrow(label, sub="", key="a"):
+    """구역 사이를 잇는 넓은 쉐브론 띠 (위는 옅고 아래로 갈수록 진한 코랄 그라데이션)"""
+    gid = f"secgrad_{key}"
+    st.markdown(
+        f'''<div class="sec-arrow">
+          <svg viewBox="0 0 1000 104" preserveAspectRatio="none" aria-hidden="true">
+            <defs><linearGradient id="{gid}" x1="0" y1="0" x2="0" y2="1">
+              <stop offset="0" stop-color="#E07A5F" stop-opacity="0.04"/>
+              <stop offset="1" stop-color="#C8553D" stop-opacity="0.38"/>
+            </linearGradient></defs>
+            <path d="M0 0 H1000 V58 L500 104 L0 58 Z" fill="url(#{gid})"/>
+          </svg>
+          <div class="sec-arrow-label">{label}<span class="sec-arrow-sub">{sub}</span></div>
+        </div>''',
+        unsafe_allow_html=True,
+    )
+
+
+def section_title(text, top=None):
+    style = f' style="margin-top:{top}"' if top else ""
+    st.markdown(f'<div class="section-title"{style}>{text}</div>', unsafe_allow_html=True)
+
+
+def tab_title(text):
+    """선택한 탭의 제목 (구역 제목보다 작고 덜 강조)"""
+    st.markdown(f'<div class="tab-title">{text}</div>', unsafe_allow_html=True)
 
 
 def card(title, sub=None):
@@ -606,7 +643,6 @@ def index_df(col, base):
 
 
 def page_concept1():
-    section_title("① 상권 위축 진단")
     st.markdown('<div class="question">어느 자치구의 상권이 위축되고 있는가?</div>', unsafe_allow_html=True)
 
     ss = st.session_state
@@ -693,7 +729,6 @@ def growth(base):
 
 
 def page_concept2():
-    section_title("② 소비 전환 신호")
     st.markdown('<div class="question">사람은 오는데 소비로 이어지지 않는 자치구는 어디인가?</div>',
                 unsafe_allow_html=True)
 
@@ -851,7 +886,6 @@ def heatmap(z, row_labels, title, unit, height):
 
 
 def page_concept3():
-    section_title("③ 상권 유형과 처방")
     st.markdown('<div class="question">자치구별 상권은 어떤 시간 유형이며, 어떤 지원이 맞는가?</div>',
                 unsafe_allow_html=True)
 
@@ -960,8 +994,8 @@ def signal_matrix(t):
 
 
 def prescription():
-    st.divider()
-    section_title("종합 처방")
+    section_arrow("세 신호를 합친 종합 처방", "어느 탭을 보든 결론은 여기에서", key="rx")
+    section_title("종합 처방", top="0.5rem")
     st.markdown('<div class="question">세 가지 신호를 합치면, 어느 구에 무엇을 먼저 해야 하는가?</div>',
                 unsafe_allow_html=True)
     t = prescription_table()
@@ -1070,31 +1104,25 @@ NAV = [
 def nav_css():
     from urllib.parse import quote
     css = []
-    for key, _, sub, icon, _ in NAV:
+    for key, _, sub, _icon, _ in NAV:
         sel = f".st-key-nav_{key}"
         css.append(f"""
         {sel}, {sel} .stButton {{ width: 100%; }}
         {sel} button {{
-            width: 100%; min-height: 66px; border-radius: 12px; padding: 10px 14px 10px 62px;
-            justify-content: flex-start; text-align: left;
-            background-color: {PANEL}; color: {TEXT}; border: 1.5px solid {GRID};
-            background-image: url("data:image/svg+xml,{quote(icon)}");
-            background-repeat: no-repeat; background-position: 13px center; background-size: 38px 38px;
-            box-shadow: 0 1px 3px rgba(80, 50, 30, 0.06); transition: all .15s ease;
+            width: 100%; min-height: 54px; border-radius: 10px; padding: 8px 14px;
+            justify-content: center; text-align: center;
+            background-color: {PANEL}; color: {TEXT}; border: 1px solid {GRID};
+            box-shadow: none; transition: background-color .15s ease, border-color .15s ease;
         }}
-        {sel} button:hover {{
-            border-color: {POS_COLOR}; color: {TEXT}; transform: translateY(-2px);
-            box-shadow: 0 6px 16px rgba(160, 80, 40, 0.12);
-        }}
-        {sel} button:focus:not(:active) {{ color: {TEXT}; border-color: {POS_COLOR}; }}
+        {sel} button:hover {{ border-color: #D9B8A8; background-color: #FFF8F1; color: {TEXT}; }}
+        {sel} button:focus:not(:active) {{ color: {TEXT}; border-color: #D9B8A8; }}
         {sel} button[kind="primary"], {sel} button[data-testid="stBaseButton-primary"] {{
-            background-color: #FFF0E3; border: 2px solid {POS_COLOR}; color: {TEXT};
-            box-shadow: 0 4px 14px rgba(200, 85, 61, 0.18);
+            background-color: #FBEDE4; border: 1px solid #D9A08A; color: {TEXT}; box-shadow: none;
         }}
-        {sel} button p {{ font-size: 0.93rem; font-weight: 700; line-height: 1.3; margin: 0; }}
+        {sel} button p {{ font-size: 0.92rem; font-weight: 600; line-height: 1.3; margin: 0; }}
         {sel} button p::after {{
-            content: "{sub}"; display: block; margin-top: 3px;
-            font-size: 0.75rem; font-weight: 500; color: {MUTED};
+            content: "{sub}"; display: block; margin-top: 2px;
+            font-size: 0.74rem; font-weight: 400; color: {MUTED};
         }}""")
     # 스크롤로 화면에 들어올 때 아래에서 떠오르듯 등장 (지원하지 않는 브라우저는 그냥 표시)
     keys = ", ".join(f".st-key-nav_{k}" for k, *_ in NAV)
@@ -1175,8 +1203,8 @@ st.session_state["page"] = st.session_state.get("page", "c1")
 nav_css()
 hero()
 overview()
-st.markdown('<div class="nav-prompt"><div class="nav-prompt-sub">탭을 골라 세부 분석을 보고, 맨 아래 종합 처방에서 결론을 확인하세요</div></div>',
-            unsafe_allow_html=True)
+section_arrow("탭을 골라 세부 분석 보기", "진단 · 원인 신호 · 처방 중 하나를 선택하세요", key="tabs")
+section_title("세부 분석", top="0.5rem")
 _, *nav_cols, _ = st.columns([0.8, 3, 3, 3, 0.8], gap="small")
 for col, (key, label, _, _, _) in zip(nav_cols, NAV):
     with col:
