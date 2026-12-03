@@ -62,6 +62,8 @@ TIME_UNIT_OPTS = ["1시간당", "구간 합계"]  # 첫 항목이 기본값
 
 MAX_GU_C1 = 5  # 컨셉 1 최대 선택 자치구 수
 
+MAP_H = 390  # 지도 높이 (너무 크면 위아래 빈 공간이 생김)
+
 EOK = 1e8   # 억 원
 MAN = 1e4   # 만 명
 
@@ -125,12 +127,32 @@ st.markdown(
         background: linear-gradient(transparent 58%, rgba(233, 162, 59, 0.35) 58%);
         color: inherit; font-weight: 700; padding: 0 2px;
     }}
+    /* 작은 질문: 큰 질문(Q 원 + 형광펜)과 같은 양식, 한 단계 작게 */
+    .sub-q {{ display: flex; align-items: center; justify-content: center; gap: 14px;
+              max-width: 900px; margin: 1.4rem auto 1.8rem; }}
+    .sub-q .hero-q-mark {{ flex: none; width: 36px; height: 36px; font-size: 0.85rem; margin: 0; }}
+    .sub-q .hero-q-mark.filled {{ background: {POS_COLOR}; color: #FFFFFF; }}
+    .sub-q-text {{ font-size: clamp(1.15rem, 1.8vw, 1.35rem); font-weight: 500; line-height: 1.6; color: {TEXT}; text-align: left; }}
+    .sub-q-text mark {{
+        background: linear-gradient(transparent 58%, rgba(233, 162, 59, 0.35) 58%);
+        color: inherit; font-weight: 700; padding: 0 2px;
+    }}
     .scroll-cue {{
         text-align: center; color: {MUTED}; font-size: 0.82rem; padding-bottom: 8px;
         animation: cue 1.8s ease-in-out infinite;
     }}
     @keyframes cue {{ 0%, 100% {{ transform: translateY(0); opacity: .55; }}
                       50% {{ transform: translateY(6px); opacity: 1; }} }}
+
+    /* 그래프 도구 막대(확대·저장 아이콘) 숨김: 제목을 가리지 않도록 */
+    .modebar-container, .modebar {{ display: none !important; }}
+    .watch-grid {{ display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 2px 18px; margin-top: 6px; }}
+    .watch-grid div {{ font-size: 0.88rem; color: {TEXT}; line-height: 1.7; }}
+    .watch-grid span {{ color: {MUTED}; font-size: 0.82rem; }}
+    .rx-sig {{ font-size: 0.84rem; color: {MUTED}; margin: 4px 0 8px; }}
+
+    /* 밑줄 탭: 탭 줄 전체 아래 얇은 바탕선 */
+    [data-testid="stHorizontalBlock"]:has(.st-key-nav_c1) {{ border-bottom: 1px solid {GRID}; gap: 0 !important; }}
 
     /* ── 구역 연결 화살표 (넓은 쉐브론 띠) ── */
     .sec-arrow {{ position: relative; height: 110px; margin: 88px 0 52px; }}   /* 위아래 여백 넉넉히 */
@@ -267,8 +289,8 @@ def style_fig(fig, title=None, height=360, xtitle=None, ytitle=None, legend=True
         font=dict(family=FONT, color=TEXT, size=13),
         title=dict(text=title, font=dict(size=16), x=0, xanchor="left") if title else None,
         margin=dict(l=10, r=10, t=70 if title else 30, b=10),
-        legend=dict(orientation="h", yanchor="bottom", y=1.0, x=0, bgcolor="rgba(0,0,0,0)",
-                    font=dict(size=12)),
+        legend=dict(orientation="h", yanchor="top", y=-0.24 if xtitle else -0.1, x=0,
+                    bgcolor="rgba(0,0,0,0)", font=dict(size=12)),
         showlegend=legend,
         hoverlabel=dict(bgcolor=PANEL, bordercolor=GRID, font=dict(family=FONT, color=TEXT)),
     )
@@ -298,6 +320,44 @@ def clicked_gu(event):
     return None
 
 
+LABEL_NUDGE = {  # 붙어 있는 구의 이름표 위치 미세 조정 (경도, 위도)
+    "영등포구": (0.006, -0.006), "양천구": (-0.010, 0.004), "성동구": (-0.006, 0.004),
+    "광진구": (0.010, -0.004), "중구": (0.002, 0.004), "동대문구": (0.004, 0.004),
+    "서대문구": (-0.004, 0.006), "금천구": (-0.006, -0.004), "동작구": (-0.004, 0.004),
+}
+
+
+def map_label(g):
+    """지도 이름표: 세 글자 이상이면 '구' 생략해 겹침을 줄임"""
+    return g[:-1] if len(g) > 2 else g
+
+
+def map_label_pos(g):
+    lon, lat = CENTROIDS[g]
+    dx, dy = LABEL_NUDGE.get(g, (0, 0))
+    return lon + dx, lat + dy
+
+
+def year_ticks(fig):
+    """분기 축 눈금을 연도로 단순화 (세로로 선 글자 방지)"""
+    years = sorted({q // 10 for q in QUARTERS})
+    fig.update_xaxes(tickmode="array", tickvals=[f"{y} 1Q" for y in years],
+                     ticktext=[str(y) for y in years], tickangle=0)
+
+
+def sparse_labels(x, y, names, always=(), min_gap=0.075):
+    """산점도 이름표: 다른 점과 충분히 떨어진 점과 지정한 구만 표시 (나머지는 마우스로 확인)"""
+    x, y = np.asarray(x, float), np.asarray(y, float)
+    nx = (x - x.min()) / ((x.max() - x.min()) or 1)
+    ny = (y - y.min()) / ((y.max() - y.min()) or 1)
+    out = []
+    for i, g in enumerate(names):
+        d = np.hypot(nx - nx[i], ny - ny[i])
+        d[i] = np.inf
+        out.append(g if (g in always or d.min() > min_gap) else "")
+    return out
+
+
 def section_arrow(label, sub="", key="a"):
     """구역 사이를 잇는 넓은 쉐브론 띠 (위는 옅고 아래로 갈수록 진한 코랄 그라데이션)"""
     gid = f"secgrad_{key}"
@@ -314,6 +374,12 @@ def section_arrow(label, sub="", key="a"):
         </div>''',
         unsafe_allow_html=True,
     )
+
+
+def sub_question(mark, html, filled=False):
+    """작은 질문: Q 원을 문장 왼쪽에 두고 핵심 구절은 형광펜 (종합 질문은 채운 원)"""
+    st.markdown(f'<div class="sub-q"><div class="hero-q-mark{" filled" if filled else ""}">{mark}</div>'
+                f'<div class="sub-q-text">{html}</div></div>', unsafe_allow_html=True)
 
 
 def section_title(text, top=None):
@@ -350,13 +416,13 @@ def seoul_map(selected):
     ))
     names = [g for g in GU_ORDER if g in CENTROIDS]
     fig.add_trace(go.Scattergeo(
-        lon=[CENTROIDS[g][0] for g in names], lat=[CENTROIDS[g][1] for g in names],
-        text=[f"<b>{g}</b>" if g in selected else g for g in names],
+        lon=[map_label_pos(g)[0] for g in names], lat=[map_label_pos(g)[1] for g in names],
+        text=[f"<b>{map_label(g)}</b>" if g in selected else map_label(g) for g in names],
         mode="text", hoverinfo="skip", showlegend=False,
         textfont=dict(family=FONT, size=11, color=[("#FFFFFF" if g in selected else MUTED) for g in names]),
     ))
     fig.update_geos(fitbounds="locations", visible=False, bgcolor=BG, projection_type="mercator")
-    fig.update_layout(height=470, margin=dict(l=0, r=0, t=0, b=0), paper_bgcolor=BG,
+    fig.update_layout(height=MAP_H, margin=dict(l=0, r=0, t=0, b=0), paper_bgcolor=BG,
                       dragmode=False, font=dict(family=FONT))
     return fig
 
@@ -527,35 +593,41 @@ def gu_summary(gus):
 # ─────────────────────────────────────────────────────────────
 # 한눈에 보기 (요약 화면)
 # ─────────────────────────────────────────────────────────────
-def value_map(values, unit, fmt):
-    zmax = float(np.nanmax(np.abs(values))) or 1.0
+def value_map(values, unit, fmt, center=0.0, cb_title=None):
+    """center를 가운데 색으로 두는 발산형 지도 (0 기준 또는 25개 구 평균 기준)"""
+    dev = values - center
+    zmax = float(np.nanmax(np.abs(dev))) or 1.0
     fig = go.Figure(go.Choropleth(
-        geojson=GEOJSON, featureidkey="properties.SIG_KOR_NM", locations=GU_ORDER, z=values,
+        geojson=GEOJSON, featureidkey="properties.SIG_KOR_NM", locations=GU_ORDER, z=dev,
         zmin=-zmax, zmax=zmax, colorscale=DIVERGING, marker_line_color=PANEL, marker_line_width=1.4,
-        colorbar=dict(title=dict(text=unit, font=dict(color=MUTED)), thickness=10, len=0.55,
-                      tickfont=dict(color=MUTED, size=11), outlinewidth=0),
-        hovertemplate=f"<b>%{{location}}</b><br>%{{z:{fmt}}}{unit}<extra></extra>",
+        customdata=values,
+        colorbar=dict(title=dict(text=cb_title or unit, font=dict(color=MUTED), side="top"), orientation="h",
+                      thickness=9, len=0.5, x=0.5, xanchor="center", y=-0.02, yanchor="top",
+                      tickfont=dict(color=MUTED, size=10), outlinewidth=0),
+        hovertemplate=f"<b>%{{location}}</b><br>%{{customdata:{fmt}}}{unit}<extra></extra>",
     ))
     names = [g for g in GU_ORDER if g in CENTROIDS]
     fig.add_trace(go.Scattergeo(
-        lon=[CENTROIDS[g][0] for g in names], lat=[CENTROIDS[g][1] for g in names], text=names,
+        lon=[map_label_pos(g)[0] for g in names], lat=[map_label_pos(g)[1] for g in names],
+        text=[map_label(g) for g in names],
         mode="text", hoverinfo="skip", showlegend=False, textfont=dict(family=FONT, size=10, color=TEXT),
     ))
     fig.update_geos(fitbounds="locations", visible=False, bgcolor=BG, projection_type="mercator")
-    fig.update_layout(height=470, margin=dict(l=0, r=0, t=0, b=0), paper_bgcolor=BG,
+    fig.update_layout(height=MAP_H, margin=dict(l=0, r=0, t=0, b=0), paper_bgcolor=BG,
                       dragmode=False, font=dict(family=FONT))
     return fig
 
 
-def ranking_bar(series, unit, fmt, title=None, height=470):
+def ranking_bar(series, unit, fmt, title=None, height=470, center=0.0):
     s = series.sort_values()
     fig = go.Figure(go.Bar(
         x=s.values, y=s.index, orientation="h",
-        marker=dict(color=[DIV_NEG if v < 0 else DIV_POS for v in s.values]),
-        text=[format(v, fmt) for v in s.values], textposition="outside", cliponaxis=False,
-        textfont=dict(size=10, color=MUTED),
+        marker=dict(color=[DIV_NEG if v < center else DIV_POS for v in s.values]),
+        text=[format(v, fmt) for v in s.values], textposition="inside", insidetextanchor="start",
+        textfont=dict(size=10, color="#FFFFFF"),
         hovertemplate=f"<b>%{{y}}</b>  %{{x:{fmt}}}{unit}<extra></extra>",
     ))
+    fig.update_layout(uniformtext=dict(minsize=9, mode="hide"))
     fig.add_vline(x=0, line_color=MUTED, line_width=1)
     avg = float(series.mean())
     fig.add_vline(x=avg, line_color=AVG_COLOR, line_dash="dash", line_width=1.5,
@@ -579,15 +651,23 @@ def overview():
     c3.metric("서울 전체 점포 수", f"{k['store_yoy']:+.1f}%", help="전년 동기 대비 증감률 (서울 합계)")
 
     ind = gu_indicators()
-    label = st.radio("지도·순위 지표", list(OV_IND), horizontal=True, key="ov_ind")
+    r1, r2 = st.columns([2.2, 1])
+    label = r1.radio("지도·순위 지표", list(OV_IND), horizontal=True, key="ov_ind")
+    basis = r2.radio("색 기준", ["0 기준", "25개 구 평균 기준"], horizontal=True, key="ov_basis",
+                     help="0 기준: 증가/감소 그 자체 · 25개 구 평균 기준: 구끼리 상대적으로 나은지/못한지")
     col, unit, fmt, desc = OV_IND[label]
+    vals = ind[col]
+    center = float(vals.mean()) if basis.startswith("25") else 0.0
+    color_note = ("붉을수록 25개 구 평균보다 나쁨, 푸를수록 좋음" if center
+                  else "붉을수록 악화(0 미만), 푸를수록 개선")
     left, right = st.columns([1.15, 1], gap="large")
     with left:
-        card(f"자치구별 {label}", f"{desc} · 붉을수록 악화, 푸를수록 개선")
-        st.plotly_chart(value_map(ind[col].to_numpy(), unit, fmt), key="ov_map")
+        card(f"자치구별 {label}", f"{desc} · {color_note}")
+        st.plotly_chart(value_map(vals.to_numpy(), unit, fmt, center=center,
+                                  cb_title=f"평균 대비 ({unit})" if center else unit), key="ov_map")
     with right:
-        card("25개 자치구 순위", "아래로 갈수록 값이 낮음")
-        st.plotly_chart(ranking_bar(ind[col], unit, fmt), key="ov_rank")
+        card("25개 자치구 순위", "아래로 갈수록 값이 낮음 · 점선은 25개 구 평균")
+        st.plotly_chart(ranking_bar(vals, unit, fmt, center=center), key="ov_rank")
     out = ind.rename(columns={"순개업률": "순개업률_최근4분기평균(%p)", "매출증감률": "추정매출액_전년동기대비(%)",
                               "점포증감률": "점포수_전년동기대비(%)", "유동인구증감률": "유동인구_전년동기대비(%)",
                               "매출격차": "유동인구대비_매출격차(억원)", "시간유형": "시간유형", "사분면유형": "사분면유형"})
@@ -634,6 +714,7 @@ def line_chart(df, gus, col, title, ytitle, unit, div=1.0, per_area=False, fmt="
         fig.add_hline(y=ref, line_color=TEXT, line_width=1.2, opacity=0.6)
     fig.update_xaxes(showspikes=True, spikemode="across", spikesnap="cursor",
                      spikecolor=MUTED, spikethickness=1, spikedash="dot")
+    year_ticks(fig)
     return fig
 
 
@@ -643,7 +724,7 @@ def index_df(col, base):
 
 
 def page_concept1():
-    st.markdown('<div class="question">어느 자치구의 상권이 위축되고 있는가?</div>', unsafe_allow_html=True)
+    sub_question("Q1", "어느 자치구의 상권이 <mark>위축되고 있는가</mark>?")
 
     ss = st.session_state
     if "c1_toggle" in ss:  # 직전 지도 클릭 반영
@@ -729,8 +810,7 @@ def growth(base):
 
 
 def page_concept2():
-    st.markdown('<div class="question">사람은 오는데 소비로 이어지지 않는 자치구는 어디인가?</div>',
-                unsafe_allow_html=True)
+    sub_question("Q2", "사람은 오는데 <mark>소비로 이어지지 않는</mark> 자치구는 어디인가?")
 
     ss = st.session_state
     if "c2_click" in ss:  # 클릭 → 강조 토글 + 상세 그래프 자치구 동기화
@@ -759,10 +839,11 @@ def page_concept2():
                       line_width=0, layer="below")
         fig.add_vline(x=mx, line_color=MUTED, line_dash="dot", line_width=1)
         fig.add_hline(y=my, line_color=MUTED, line_dash="dot", line_width=1)
+        qlab = dict(zip(m.index, sparse_labels(m["x"], m["y"], m.index, always=(focus,) if focus else ())))
         for name, color in QUAD_COLOR.items():
             sub = m[m["유형"] == name]
             fig.add_trace(go.Scatter(
-                x=sub["x"], y=sub["y"], mode="markers+text", name=name, text=sub.index,
+                x=sub["x"], y=sub["y"], mode="markers+text", name=name, text=[qlab[g] for g in sub.index],
                 textposition="top center", textfont=dict(size=10, color=MUTED),
                 marker=dict(size=[16 if g == focus else 11 for g in sub.index], color=color,
                             opacity=[1 if focus is None or g == focus else 0.35 for g in sub.index],
@@ -781,12 +862,12 @@ def page_concept2():
         fig.update_xaxes(range=xr)
         fig.update_yaxes(range=yr)
         handle(st.plotly_chart(fig, key=f"c2_quad_{ss['c2_v']}", on_select="rerun", selection_mode="points"))
-        note(f"점선 = 25개 구 중앙값 · {period_text()} 평균 · 붉은 영역이 <b>소비 전환 부족형</b>"
+        note(f"점선 = 25개 구 중앙값 · {period_text()} 평균 · 이름 없는 점은 마우스를 올리면 보임 · 붉은 영역이 <b>소비 전환 부족형</b>"
              f"({', '.join(m.index[m['유형'] == '소비 전환 부족형'])})")
 
     # 2-2 유동인구 대비 매출 격차
     with right:
-        colors = [GU_COLOR[g] for g in by["자치구명"]]
+        colors = [DIV_POS if v >= 0 else DIV_NEG for v in by["mean"]]   # 예측보다 높음 = 청록, 낮음 = 붉은색
         opac = [1.0 if (focus is None or g == focus) else 0.35 for g in by["자치구명"]]
         lines = [2.5 if g == focus else 0 for g in by["자치구명"]]
         fig = go.Figure(go.Bar(
@@ -803,7 +884,7 @@ def page_concept2():
                   ytitle="실제 매출 − 유동인구로 예측한 매출 (억 원)")
         fig.update_xaxes(tickangle=-50, tickfont=dict(size=11))
         handle(st.plotly_chart(fig, key=f"c2_resid_{ss['c2_v']}", on_select="rerun", selection_mode="points"))
-        note(f"평균 회귀 잔차 · 막대 = {n_q}개 분기 평균, 가는 선 = 분기별 최소~최대 · "
+        note(f"평균 회귀 잔차 · 청록 = 예측보다 높음, 붉은색 = 낮음 · 막대 = {n_q}개 분기 평균, 가는 선 = 분기별 최소~최대 · "
              "<b>우열이 아니라</b> 유동인구 외 요인(업무지구, 업종 구성 등)의 크기")
 
     st.divider()
@@ -819,10 +900,12 @@ def page_concept2():
         fig = go.Figure()
         fig.add_trace(go.Scatter(x=[lo, hi], y=[lo, hi], mode="lines", name="유동인구와 같은 비율로 변한 선",
                                  line=dict(color=MUTED, dash="dash", width=1.2), hoverinfo="skip"))
+        glab = sparse_labels(gr["x"], gr["y"], gr.index, always=(focus,) if focus else ())
         fig.add_trace(go.Scatter(
-            x=gr["x"], y=gr["y"], mode="markers+text", text=gr.index, textposition="top center",
+            x=gr["x"], y=gr["y"], mode="markers+text", text=glab, textposition="top center",
             textfont=dict(size=10, color=MUTED), showlegend=False,
-            marker=dict(size=[16 if g == focus else 10 for g in gr.index], color=[GU_COLOR[g] for g in gr.index],
+            marker=dict(size=[16 if g == focus else 10 for g in gr.index],
+                        color=[DIV_NEG if yy < xx else DIV_POS for xx, yy in zip(gr["x"], gr["y"])],
                         line=dict(color=[TEXT if g == focus else PANEL for g in gr.index],
                                   width=[2.5 if g == focus else 1 for g in gr.index])),
             customdata=gr.index.to_numpy(),
@@ -831,7 +914,7 @@ def page_concept2():
         fig.add_hline(y=0, line_color=GRID, line_width=1)
         fig.add_vline(x=0, line_color=GRID, line_width=1)
         fig.add_annotation(x=0.98, y=0.04, xref="paper", yref="paper", showarrow=False, xanchor="right",
-                           text="대각선 아래 = 유동인구 변화에 비해 매출이 덜 늘거나 더 줄어듦",
+                           text="붉은 점(대각선 아래) = 유동인구 변화에 비해 매출이 덜 늘거나 더 줄어듦",
                            font=dict(size=11, color=DIV_NEG))
         style_fig(fig, "2-3. 유동인구 증감률 × 매출 증감률", height=430,
                   xtitle="유동인구 증감률 (%)", ytitle="추정매출액 증감률 (%)")
@@ -853,6 +936,7 @@ def page_concept2():
                       annotation_text=f"기준 {yq_label(base_q)} = 100", annotation_font_color=MUTED)
         style_fig(fig, f"2-4. {gu} 유동인구·매출 지수", height=376, xtitle="연도·분기",
                   ytitle="지수 (기준 분기 = 100)")
+        year_ticks(fig)
         fig.update_layout(hovermode="x unified")
         st.plotly_chart(fig, key="c2_index")
     st.markdown('<div class="guide">점이나 막대를 클릭하면 세 그래프에서 해당 자치구가 강조되고 2-4 상세 그래프의 '
@@ -868,7 +952,7 @@ def page_concept2():
 
 
 # ─────────────────────────────────────────────────────────────
-# ③ 상권 유형과 처방
+# ③ 상권 시간 유형
 # ─────────────────────────────────────────────────────────────
 def heatmap(z, row_labels, title, unit, height):
     zmax = float(np.abs(z.to_numpy()).max()) or 1.0
@@ -881,13 +965,12 @@ def heatmap(z, row_labels, title, unit, height):
     ))
     style_fig(fig, title, height=height, legend=False)
     fig.update_yaxes(autorange="reversed", showgrid=False, tickfont=dict(size=11, color=TEXT))
-    fig.update_xaxes(side="top", showgrid=False, tickfont=dict(size=11, color=TEXT))
+    fig.update_xaxes(side="bottom", showgrid=False, tickfont=dict(size=11, color=TEXT))
     return fig
 
 
 def page_concept3():
-    st.markdown('<div class="question">자치구별 상권은 어떤 시간 유형이며, 어떤 지원이 맞는가?</div>',
-                unsafe_allow_html=True)
+    sub_question("Q3", "자치구마다 상권이 <mark>활발한 시간과 요일</mark>은 어떻게 다른가?")
 
     c1, c2 = st.columns([1.4, 1])
     q = c1.select_slider("연도·분기", options=QUARTERS, format_func=yq_label, key="c3_q")
@@ -934,6 +1017,10 @@ SIGNALS = [  # (컬럼, 이름, 판정 기준, 지원 방향 예시)
     ("전환부족", "소비 전환 부족", "유동인구 ≥ 중앙값, 매출 < 중앙값인 소비 전환 부족형 (②)",
      "유동인구를 소비로 잇는 환경 개선 (점포 구성, 보행 동선, 홍보)"),
 ]
+SIGNAL_SHORT = {"위축": "폐업 방지·경영 안정 지원", "매출감소": "소비 촉진 (상품권·상권 행사)",
+                "전환부족": "소비 전환 환경 개선 (점포 구성·동선·홍보)"}
+TYPE_SHORT = {"낮 집중형": "점심·업무시간 상권 지원", "균형형": "생활밀착 업종 유지",
+              "저녁·야간형": "야간경제·야간 보행 안전"}
 SCORE_SCALE = [[0, "#F6EEE3"], [0.34, "#EDB89A"], [0.67, "#D1603D"], [1, "#8E2F22"]]
 
 
@@ -953,18 +1040,19 @@ def score_map(t):
     fig = go.Figure(go.Choropleth(
         geojson=GEOJSON, featureidkey="properties.SIG_KOR_NM", locations=GU_ORDER, z=z, zmin=0, zmax=3,
         colorscale=SCORE_SCALE, marker_line_color=PANEL, marker_line_width=1.4,
-        colorbar=dict(title=dict(text="신호 수", font=dict(color=MUTED)), tickvals=[0, 1, 2, 3], thickness=10,
-                      len=0.5, tickfont=dict(color=MUTED, size=11), outlinewidth=0),
+        colorbar=dict(title=dict(text="신호 수", font=dict(color=MUTED), side="top"), tickvals=[0, 1, 2, 3],
+                      orientation="h", thickness=9, len=0.45, x=0.5, xanchor="center", y=-0.02, yanchor="top",
+                      tickfont=dict(color=MUTED, size=10), outlinewidth=0),
         hovertemplate="<b>%{location}</b><br>신호 %{z}개<extra></extra>",
     ))
     names = [g for g in GU_ORDER if g in CENTROIDS]
     fig.add_trace(go.Scattergeo(
-        lon=[CENTROIDS[g][0] for g in names], lat=[CENTROIDS[g][1] for g in names], text=names, mode="text",
-        hoverinfo="skip", showlegend=False,
+        lon=[map_label_pos(g)[0] for g in names], lat=[map_label_pos(g)[1] for g in names],
+        text=[map_label(g) for g in names], mode="text", hoverinfo="skip", showlegend=False,
         textfont=dict(family=FONT, size=10, color=["#FFFFFF" if t.loc[g, "신호수"] >= 2 else TEXT for g in names]),
     ))
     fig.update_geos(fitbounds="locations", visible=False, bgcolor=BG, projection_type="mercator")
-    fig.update_layout(height=440, margin=dict(l=0, r=0, t=0, b=0), paper_bgcolor=BG, dragmode=False,
+    fig.update_layout(height=MAP_H, margin=dict(l=0, r=0, t=0, b=0), paper_bgcolor=BG, dragmode=False,
                       font=dict(family=FONT))
     return fig
 
@@ -981,23 +1069,25 @@ def signal_matrix(t):
                         line=dict(width=0)),
             hovertemplate="<b>%{y}</b> · " + name + "<extra></extra>",
         ))
+    short = {"낮 집중형": "낮 집중", "균형형": "균형", "저녁·야간형": "저녁·야간"}
     fig.add_trace(go.Scatter(
-        x=["시간 유형"] * len(sub), y=sub.index, mode="text", text=sub["시간유형"], showlegend=False,
+        x=["시간 유형"] * len(sub), y=sub.index, mode="text", text=[short[v] for v in sub["시간유형"]],
+        showlegend=False,
         textfont=dict(size=11, color=[TYPE_COLOR[v] for v in sub["시간유형"]]), hoverinfo="skip",
     ))
     style_fig(fig, None, height=max(300, 30 * len(sub) + 70), legend=False)
     fig.update_xaxes(side="top", showgrid=False, categoryorder="array", categoryarray=cols + ["시간 유형"],
                      tickfont=dict(size=12, color=TEXT))
     fig.update_yaxes(autorange="reversed", showgrid=False, tickfont=dict(size=12, color=TEXT))
-    fig.update_layout(margin=dict(l=10, r=10, t=40, b=10))
+    fig.update_xaxes(range=[-0.5, 3.75])
+    fig.update_layout(margin=dict(l=10, r=30, t=40, b=10))
     return fig
 
 
 def prescription():
     section_arrow("세 신호를 합친 종합 처방", "어느 탭을 보든 결론은 여기에서", key="rx")
     section_title("종합 처방", top="0.5rem")
-    st.markdown('<div class="question">세 가지 신호를 합치면, 어느 구에 무엇을 먼저 해야 하는가?</div>',
-                unsafe_allow_html=True)
+    sub_question("Q", "세 가지 신호를 합치면, <mark>어느 구에 무엇을 먼저</mark> 해야 하는가?", filled=True)
     t = prescription_table()
     n = t["구분"].value_counts()
     _, c1, c2, c3, _ = st.columns([0.4, 3, 3, 3, 0.4])
@@ -1019,22 +1109,22 @@ def prescription():
     top = t[t["구분"] == "우선 검토"]
     cols = st.columns(max(len(top), 1), gap="medium")
     for col, (g, r) in zip(cols, top.iterrows()):
-        sigs = [(name, hint) for c, name, _, hint in SIGNALS if r[c]]
-        items = "".join(f"<li><b>{name}</b>: {hint}</li>" for name, hint in sigs)
-        items += f'<li><b>{r["시간유형"]}</b>: {TYPE_HINT[r["시간유형"]]}</li>'
+        sig_names = [name for c, name, _, _ in SIGNALS if r[c]]
+        items = "".join(f"<li>{SIGNAL_SHORT[c]}</li>" for c, _, _, _ in SIGNALS if r[c])
+        items += f"<li>{TYPE_SHORT[r['시간유형']]}</li>"
         col.markdown(
-            f'<div class="type-card"><div class="type-name" style="color:{GU_COLOR[g]}">{g}'
-            f'<span>신호 {int(r["신호수"])}개</span></div>'
-            f'<div class="type-gus">순개업률 {r["순개업률"]:+.2f}%p · 매출 {r["매출증감률"]:+.1f}%</div>'
+            f'<div class="type-card"><div class="type-name" style="color:{TEXT}">{g}'
+            f'<span>신호 {int(r["신호수"])}개 · {r["시간유형"]}</span></div>'
+            f'<div class="rx-sig">{" · ".join(sig_names)}</div>'
             f'<ul class="rx-list">{items}</ul></div>', unsafe_allow_html=True)
 
     watch = t[t["구분"] == "관찰"]
     if len(watch):
-        lines = "".join(
-            f'<li><b>{g}</b> {", ".join(name for c, name, _, _ in SIGNALS if r[c])} · {r["시간유형"]}</li>'
+        cells = "".join(
+            f'<div><b>{g}</b> <span>{", ".join(name for c, name, _, _ in SIGNALS if r[c])} · {r["시간유형"]}</span></div>'
             for g, r in watch.iterrows())
         st.markdown(f'<div class="summary"><div class="summary-title">관찰 대상 <span>(신호 1개)</span></div>'
-                    f'<ul>{lines}</ul></div>', unsafe_allow_html=True)
+                    f'<div class="watch-grid">{cells}</div></div>', unsafe_allow_html=True)
 
     a, b = st.columns([3, 1])
     with a:
@@ -1051,7 +1141,7 @@ def prescription():
 # ─────────────────────────────────────────────────────────────
 # 위젯 기본값 + 페이지 전환 시에도 선택값 유지 (Streamlit은 화면에 없는 위젯 상태를 지우므로 재할당)
 DEFAULTS = {
-    "ov_ind": list(OV_IND)[0],
+    "ov_ind": list(OV_IND)[0], "ov_basis": "0 기준",
     "c1_gus": [], "c1_var": VAR_C1[0], "c1_mode": C1_MODES[0], "c1_base": QUARTERS[0], "c1_map_v": 0,
     "c2_gu": "강남구", "c2_base": QUARTERS[0], "c2_focus": None, "c2_v": 0, "c2_period": C2_PERIODS[0],
     "c3_q": QUARTERS[-1], "c3_measure": "추정매출액",
@@ -1097,7 +1187,7 @@ ICON_PATTERN = (
 NAV = [
     ("c1", "① 상권 위축 진단", "순개업률 · 점포 수 · 매출 추이", ICON_TREND, page_concept1),
     ("c2", "② 소비 전환 신호", "사분면 · 매출 격차 · 증감률 비교", ICON_RELATION, page_concept2),
-    ("c3", "③ 상권 유형과 처방", "시간대·요일 히트맵 · 유형별 제안", ICON_PATTERN, page_concept3),
+    ("c3", "③ 상권 시간 유형", "시간대·요일 히트맵 · 유형별 자치구", ICON_PATTERN, page_concept3),
 ]
 
 
@@ -1109,20 +1199,22 @@ def nav_css():
         css.append(f"""
         {sel}, {sel} .stButton {{ width: 100%; }}
         {sel} button {{
-            width: 100%; min-height: 54px; border-radius: 10px; padding: 8px 14px;
+            width: 100%; min-height: 56px; padding: 6px 10px 10px; border-radius: 0;
             justify-content: center; text-align: center;
-            background-color: {PANEL}; color: {TEXT}; border: 1px solid {GRID};
-            box-shadow: none; transition: background-color .15s ease, border-color .15s ease;
+            background: transparent !important; color: {MUTED}; box-shadow: none;
+            border: none; border-bottom: 3px solid transparent; margin-bottom: -1px;
+            transition: color .15s ease, border-color .15s ease;
         }}
-        {sel} button:hover {{ border-color: #D9B8A8; background-color: #FFF8F1; color: {TEXT}; }}
-        {sel} button:focus:not(:active) {{ color: {TEXT}; border-color: #D9B8A8; }}
+        {sel} button:hover {{ color: {TEXT}; border-bottom-color: #E8C4B4; }}
+        {sel} button:focus:not(:active) {{ color: {TEXT}; box-shadow: none; }}
         {sel} button[kind="primary"], {sel} button[data-testid="stBaseButton-primary"] {{
-            background-color: #FBEDE4; border: 1px solid #D9A08A; color: {TEXT}; box-shadow: none;
+            color: {TEXT}; border: none; border-bottom: 3px solid {POS_COLOR}; box-shadow: none;
         }}
-        {sel} button p {{ font-size: 0.92rem; font-weight: 600; line-height: 1.3; margin: 0; }}
+        {sel} button p {{ font-size: 1rem; font-weight: 600; line-height: 1.3; margin: 0; color: inherit; }}
+        {sel} button[kind="primary"] p, {sel} button[data-testid="stBaseButton-primary"] p {{ font-weight: 800; }}
         {sel} button p::after {{
-            content: "{sub}"; display: block; margin-top: 2px;
-            font-size: 0.74rem; font-weight: 400; color: {MUTED};
+            content: "{sub}"; display: block; margin-top: 3px;
+            font-size: 0.74rem; font-weight: 400; color: {MUTED}; opacity: .85;
         }}""")
     # 스크롤로 화면에 들어올 때 아래에서 떠오르듯 등장 (지원하지 않는 브라우저는 그냥 표시)
     keys = ", ".join(f".st-key-nav_{k}" for k, *_ in NAV)
@@ -1203,7 +1295,7 @@ st.session_state["page"] = st.session_state.get("page", "c1")
 nav_css()
 hero()
 overview()
-section_arrow("탭을 골라 세부 분석 보기", "진단 · 원인 신호 · 처방 중 하나를 선택하세요", key="tabs")
+section_arrow("탭을 골라 세부 분석 보기", "위축 진단 · 소비 전환 신호 · 시간 유형 중 하나를 선택하세요", key="tabs")
 section_title("세부 분석", top="0.5rem")
 _, *nav_cols, _ = st.columns([0.8, 3, 3, 3, 0.8], gap="small")
 for col, (key, label, _, _, _) in zip(nav_cols, NAV):
