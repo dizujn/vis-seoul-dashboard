@@ -167,6 +167,8 @@ st.markdown(
     .type-name span {{ font-weight: 500; font-size: 0.82rem; color: {MUTED}; margin-left: 6px; }}
     .type-gus {{ font-size: 0.9rem; color: {TEXT}; margin: 6px 0 8px; line-height: 1.5; }}
     .type-hint {{ font-size: 0.85rem; color: {MUTED}; line-height: 1.5; }}
+    .rx-list {{ margin: 4px 0 0; padding-left: 16px; }}
+    .rx-list li {{ font-size: 0.86rem; color: {TEXT}; line-height: 1.55; margin-bottom: 4px; }}
     .guide {{
         background: #F6EEDF; border-radius: 8px; padding: 10px 14px; font-size: 0.9rem; color: {TEXT};
     }}
@@ -364,45 +366,6 @@ def pooled_regression():
 # ─────────────────────────────────────────────────────────────
 # 컨셉 3. 시간대·요일 패턴
 # ─────────────────────────────────────────────────────────────
-def pattern_bar(d, gus, cols, labels, title, xtitle, measure, mode, div, unit, hours=None):
-    """hours가 주어지면 구간 길이(시간)로 나눠 1시간당 값으로 환산 (시간대 그래프 전용)"""
-    fig = go.Figure()
-    if hours is None:
-        fmt, u = (".1f", "%") if mode == "구성비" else (",.0f", unit)
-    else:
-        fmt, u = (".2f", "%/시간") if mode == "구성비" else (",.0f", f"{unit}/시간")
-
-    def values(vals):
-        v = vals / vals.sum(axis=-1, keepdims=True) * 100 if mode == "구성비" else vals / div
-        return v / hours if hours is not None else v
-
-    # 전체 자치구 평균: 자치구별 값(구성비 또는 절대값)을 25개 자치구에 대해 단순 평균 (항상 표시)
-    all_vals = d[cols].astype(float).to_numpy()
-    fig.add_trace(go.Bar(
-        x=labels, y=values(all_vals).mean(axis=0), name=AVG_NAME,
-        marker=dict(color="#CDBFB1", pattern=dict(shape="/", fgcolor=AVG_COLOR, size=6, solidity=0.25),
-                    line=dict(color=AVG_COLOR, width=1)),
-        hovertemplate=f"<b>{AVG_NAME}</b> · %{{x}}<br>{measure}: %{{y:{fmt}}}{u}<extra></extra>",
-    ))
-    for g in gus:
-        y = values(d.loc[d["자치구명"] == g, cols].iloc[0].astype(float).to_numpy())
-        fig.add_trace(go.Bar(
-            x=labels, y=y, name=g, marker_color=GU_COLOR[g],
-            hovertemplate=f"<b>{g}</b> · %{{x}}<br>{measure}: %{{y:{fmt}}}{u}<extra></extra>",
-        ))
-    if hours is None:
-        ytitle = f"{measure} 구성비 (%)" if mode == "구성비" else f"{measure} ({unit})"
-    else:
-        ytitle = f"1시간당 {measure} 구성비 (%/시간)" if mode == "구성비" else f"1시간당 {measure} ({unit}/시간)"
-    style_fig(fig, title, height=360, xtitle=xtitle, ytitle=ytitle)
-    if hours is not None and mode == "구성비":  # 하루 24시간에 고르게 분포할 때의 기준선
-        fig.add_hline(y=100 / 24, line_color=MUTED, line_dash="dot", line_width=1,
-                      annotation_text="균등 분포 4.17%/시간", annotation_font_color=MUTED,
-                      annotation_position="top left")
-    fig.update_layout(barmode="group", bargap=0.25, bargroupgap=0.06)
-    return fig
-
-
 # ─────────────────────────────────────────────────────────────
 # 정책 지표 (공통 계산)
 # ─────────────────────────────────────────────────────────────
@@ -709,18 +672,6 @@ def page_concept1():
                                  div=div, per_area=per_area, fmt=f, height=430)
                 st.plotly_chart(fig, key=f"c1_{col}_{'area' if per_area else 'abs'}")
 
-    if var == "순개업률":
-        with st.expander("개업률·폐업률 따로 보기"):
-            rates = DF[["개업률", "폐업률"]]
-            hi = float(rates.max().max()) * 1.06
-            a, b = st.columns(2, gap="large")
-            for ui, c, t, k in [(a, "개업률", "개업률", "c1_open"), (b, "폐업률", "폐업률", "c1_close")]:
-                with ui:
-                    fig = line_chart(DF, gus, c, t, c, "%", fmt=".2f", height=300)
-                    fig.update_yaxes(range=[0, hi])
-                    st.plotly_chart(fig, key=k)
-            st.caption("두 그래프의 Y축 범위는 같습니다.")
-
     if gus:
         gu_summary(gus)
     sel_df = DF[DF["자치구명"].isin(gus)] if gus else DF
@@ -874,54 +825,11 @@ def page_concept2():
     if focus:
         gu_summary([focus])
 
-    # 분석 방법·통계 검정 (펼쳐 보기)
-    with st.expander("분석 방법과 통계 검정 (회귀분석)"):
-        n_gu = d["자치구명"].nunique()
-        m1, m2, m3, m4, m5 = st.columns(5)
-        m1.metric("상관계수 r", f"{r:.3f}")
-        m2.metric("결정계수 R²", f"{r2:.3f}")
-        m3.metric("회귀 기울기", f"{slope:,.2f}", help="유동인구 1만 명 증가 시 예측 추정매출 증가분(억 원)")
-        p = test["p_cl"]
-        m4.metric("기울기 유의확률 p", "< 0.001" if p < 0.001 else f"{p:.3f}",
-                  delta="5% 수준 유의" if p < 0.05 else "5% 수준 유의하지 않음",
-                  delta_color="normal" if p < 0.05 else "off",
-                  help=(f"자치구별 군집 표준오차 기준 (표준오차 {test['se_cl']:.3f}, t분포 자유도 {test['df_cl']}). "
-                        f"관측치를 독립으로 보는 일반 OLS 검정(p = {test['p_ols']:.1e})은 유의확률을 과소 추정합니다."))
-        m5.metric("관측치", f"{len(d):,}개", help=f"{n_gu}개 자치구 × {n_q}개 분기")
-        cd_cols = ["자치구명", "분기", "y", "pred", "resid"]
-        hover = ("<b>%{customdata[0]}</b> · %{customdata[1]}<br>유동인구: %{x:,.0f}만 명"
-                 "<br>실제 매출: %{customdata[2]:,.0f}억 원<br>예측 매출: %{customdata[3]:,.0f}억 원"
-                 "<br>잔차: %{customdata[4]:+,.0f}억 원<extra></extra>")
-        fig = go.Figure()
-        for g in by["자치구명"]:
-            sub = d[d["자치구명"] == g]
-            fig.add_trace(go.Scatter(
-                x=sub["x"], y=sub["y"], mode="markers", name=g, showlegend=False,
-                marker=dict(size=7, color=GU_COLOR[g], opacity=0.75 if focus is None else 0.15,
-                            line=dict(color=PANEL, width=0.6)),
-                customdata=sub[cd_cols].to_numpy(), hovertemplate=hover,
-            ))
-        xs = np.linspace(d["x"].min() * 0.95, d["x"].max() * 1.03, 50)
-        fig.add_trace(go.Scatter(x=xs, y=intercept + slope * xs, mode="lines", name="회귀선",
-                                 line=dict(color=TEXT, width=2, dash="dash"), hoverinfo="skip"))
-        if focus is not None:
-            f = d[d["자치구명"] == focus].sort_values("년분기")
-            fig.add_trace(go.Scatter(
-                x=f["x"], y=f["y"], mode="lines+markers", name=focus,
-                line=dict(color=GU_COLOR[focus], width=1.2),
-                marker=dict(size=10, color=GU_COLOR[focus], line=dict(color=TEXT, width=1.5)),
-                customdata=f[cd_cols].to_numpy(), hovertemplate=hover,
-            ))
-        style_fig(fig, f"전체 {len(d):,}개 관측치 산점도와 회귀선", height=420,
-                  xtitle="분기 유동인구 (만 명)", ytitle="분기 추정매출액 (억 원)")
-        st.plotly_chart(fig, key="c2_scatter")
-        st.markdown(
-            f"- 전체 기간의 {len(d):,}개 관측치({n_gu}개 자치구 × {n_q}개 분기)를 하나의 OLS 회귀로 추정하고, "
-            f"유의성 검정만 자치구별 군집 표준오차(자유도 {test['df_cl']})로 계산합니다.\n"
-            "- 같은 자치구가 반복 관측되어(점이 구별로 뭉침) 일반 OLS 검정은 p값을 지나치게 작게 만듭니다.\n"
-            "- 2-2의 격차는 이 회귀의 잔차를 자치구별로 평균한 값입니다.\n"
-            "- 회귀분석 결과는 **연관성**이며 인과관계를 의미하지 않습니다. 사분면 기준(중앙값)도 상대적 구분입니다."
-        )
+    p = test["p_cl"]
+    note(f"회귀분석({len(d):,}개 관측치 = 25개 구 × {n_q}개 분기): 상관계수 r {r:.3f} · 결정계수 R² {r2:.3f} · "
+         f"기울기 {slope:.2f} · 자치구 군집 표준오차 기준 p = {p:.3f}"
+         f"({'5% 수준 유의' if p < 0.05 else '5% 수준 유의하지 않음'}). 같은 구가 반복 관측되어 일반 OLS(p = {test['p_ols']:.1e})는 "
+         "유의확률을 과소 추정합니다. 연관성일 뿐 인과관계가 아닙니다.")
 
 
 # ─────────────────────────────────────────────────────────────
@@ -979,32 +887,129 @@ def page_concept3():
     note(f"유형 기준: 추정매출 1시간당 구성비의 서울 평균 대비 편차로 (11–17시 합) − (17–24시 합)이 "
          f"+{TYPE_TH:.0f}%p 초과면 낮 집중형, −{TYPE_TH:.0f}%p 미만이면 저녁·야간형 · 정책 제안은 참고용 예시")
 
-    # 상세 비교 (기존 막대그래프)
-    with st.expander("선택 자치구 상세 비교 (막대그래프)"):
-        tag_css = "".join(
-            f'.st-key-c3_gus [data-baseweb="tag"]:has([title="{g}"]) {{ background-color: {GU_COLOR[g]} !important; }}'
-            for g in GU_ORDER)
-        st.markdown(f'<style>{tag_css} .st-key-c3_gus [data-baseweb="tag"] * {{ color: #FFFFFF; }}</style>',
-                    unsafe_allow_html=True)
-        x1, x2 = st.columns([2, 1])
-        gus = x1.multiselect("자치구 (최대 3개)", GU_ORDER, max_selections=3, key="c3_gus")
-        mode = x2.radio("표시 기준", ["구성비", "절대값"], horizontal=True, key="c3_mode")
-        d = DF[DF["년분기"] == q]
-        t_labels = [f"{lab}<br>({hh}시간)" for (_, lab), hh in zip(TIME_SLOTS, TIME_HOURS)]
-        for kind, div, unit, num, ku in [("유동인구", MAN, "만 명", "3-3", "c3_ft"), ("추정매출액", EOK, "억 원", "3-4", "c3_st")]:
-            p1, p2 = st.columns(2, gap="large")
-            with p1:
-                t_unit = st.radio(f"{kind} 시간대 기준", TIME_UNIT_OPTS, horizontal=True, key=f"{ku}_unit")
-                st.plotly_chart(pattern_bar(d, gus, [f"시간대_{s}_{kind}" for s, _ in TIME_SLOTS], t_labels,
-                                            f"{num}-1. 시간대별 {kind}" + (" (1시간당)" if t_unit == "1시간당" else ""),
-                                            "시간대", kind, mode, div, unit,
-                                            hours=TIME_HOURS if t_unit == "1시간당" else None), key=ku)
-            with p2:
-                st.caption("요일은 모두 하루 단위라 환산 없이 비교합니다.")
-                st.plotly_chart(pattern_bar(d, gus, [f"{x}요일_{kind}" for x in DAYS], DAYS,
-                                            f"{num}-2. 요일별 {kind}", "요일", kind, mode, div, unit),
-                                key=f"{ku}_d")
-        st.caption(f"빗금 막대는 {AVG_NAME}(25개 구 단순 평균)입니다.")
+
+
+# ─────────────────────────────────────────────────────────────
+# 종합 처방 (세 탭의 신호 결합 · 항상 표시)
+# ─────────────────────────────────────────────────────────────
+SIGNALS = [  # (컬럼, 이름, 판정 기준, 지원 방향 예시)
+    ("위축", "상권 위축", "최근 4분기 순개업률이 25개 구 평균보다 낮음 (①)",
+     "폐업 방지·경영 안정 지원 (경영 컨설팅, 임대료·금융 부담 완화)"),
+    ("매출감소", "매출 감소", "추정매출액이 전년 동기보다 줄어듦 (①)",
+     "소비 촉진 (지역 상품권, 상권 행사)"),
+    ("전환부족", "소비 전환 부족", "유동인구 ≥ 중앙값, 매출 < 중앙값인 소비 전환 부족형 (②)",
+     "유동인구를 소비로 잇는 환경 개선 (점포 구성, 보행 동선, 홍보)"),
+]
+SCORE_SCALE = [[0, "#F6EEE3"], [0.34, "#EDB89A"], [0.67, "#D1603D"], [1, "#8E2F22"]]
+
+
+@st.cache_data
+def prescription_table():
+    ind = gu_indicators().copy()
+    ind["위축"] = ind["순개업률"] < ind["순개업률"].mean()
+    ind["매출감소"] = ind["매출증감률"] < 0
+    ind["전환부족"] = ind["사분면유형"] == "소비 전환 부족형"
+    ind["신호수"] = ind[["위축", "매출감소", "전환부족"]].sum(axis=1)
+    ind["구분"] = np.select([ind["신호수"] >= 2, ind["신호수"] == 1], ["우선 검토", "관찰"], "유지")
+    return ind.sort_values(["신호수", "순개업률"], ascending=[False, True])
+
+
+def score_map(t):
+    z = t.reindex(GU_ORDER)["신호수"].to_numpy()
+    fig = go.Figure(go.Choropleth(
+        geojson=GEOJSON, featureidkey="properties.SIG_KOR_NM", locations=GU_ORDER, z=z, zmin=0, zmax=3,
+        colorscale=SCORE_SCALE, marker_line_color=PANEL, marker_line_width=1.4,
+        colorbar=dict(title=dict(text="신호 수", font=dict(color=MUTED)), tickvals=[0, 1, 2, 3], thickness=10,
+                      len=0.5, tickfont=dict(color=MUTED, size=11), outlinewidth=0),
+        hovertemplate="<b>%{location}</b><br>신호 %{z}개<extra></extra>",
+    ))
+    names = [g for g in GU_ORDER if g in CENTROIDS]
+    fig.add_trace(go.Scattergeo(
+        lon=[CENTROIDS[g][0] for g in names], lat=[CENTROIDS[g][1] for g in names], text=names, mode="text",
+        hoverinfo="skip", showlegend=False,
+        textfont=dict(family=FONT, size=10, color=["#FFFFFF" if t.loc[g, "신호수"] >= 2 else TEXT for g in names]),
+    ))
+    fig.update_geos(fitbounds="locations", visible=False, bgcolor=BG, projection_type="mercator")
+    fig.update_layout(height=440, margin=dict(l=0, r=0, t=0, b=0), paper_bgcolor=BG, dragmode=False,
+                      font=dict(family=FONT))
+    return fig
+
+
+def signal_matrix(t):
+    sub = t[t["신호수"] >= 1]
+    cols = [name for _, name, _, _ in SIGNALS]
+    fig = go.Figure()
+    for (c, name, _, _) in SIGNALS:
+        on = sub[c].to_numpy()
+        fig.add_trace(go.Scatter(
+            x=[name] * len(sub), y=sub.index, mode="markers", showlegend=False,
+            marker=dict(size=[15 if v else 7 for v in on], color=[DIV_NEG if v else GRID for v in on],
+                        line=dict(width=0)),
+            hovertemplate="<b>%{y}</b> · " + name + "<extra></extra>",
+        ))
+    fig.add_trace(go.Scatter(
+        x=["시간 유형"] * len(sub), y=sub.index, mode="text", text=sub["시간유형"], showlegend=False,
+        textfont=dict(size=11, color=[TYPE_COLOR[v] for v in sub["시간유형"]]), hoverinfo="skip",
+    ))
+    style_fig(fig, None, height=max(300, 30 * len(sub) + 70), legend=False)
+    fig.update_xaxes(side="top", showgrid=False, categoryorder="array", categoryarray=cols + ["시간 유형"],
+                     tickfont=dict(size=12, color=TEXT))
+    fig.update_yaxes(autorange="reversed", showgrid=False, tickfont=dict(size=12, color=TEXT))
+    fig.update_layout(margin=dict(l=10, r=10, t=40, b=10))
+    return fig
+
+
+def prescription():
+    st.divider()
+    section_title("종합 처방")
+    st.markdown('<div class="question">세 가지 신호를 합치면, 어느 구에 무엇을 먼저 해야 하는가?</div>',
+                unsafe_allow_html=True)
+    t = prescription_table()
+    n = t["구분"].value_counts()
+    _, c1, c2, c3, _ = st.columns([0.4, 3, 3, 3, 0.4])
+    c1.metric("우선 검토", f"{n.get('우선 검토', 0)}개 구", help="신호 2개 이상")
+    c2.metric("관찰", f"{n.get('관찰', 0)}개 구", help="신호 1개")
+    c3.metric("유지", f"{n.get('유지', 0)}개 구", help="신호 없음")
+
+    left, right = st.columns([1, 1.1], gap="large")
+    with left:
+        card("자치구별 신호 수", "진할수록 겹친 신호가 많음")
+        st.plotly_chart(score_map(t), key="rx_map")
+    with right:
+        card("신호가 있는 자치구", "● 해당 신호 있음 · 신호 수 많은 순")
+        st.plotly_chart(signal_matrix(t), key="rx_matrix")
+    st.markdown('<div class="guide"><b>신호 기준</b><br>' + "<br>".join(
+        f"· <b>{name}</b>: {rule}" for _, name, rule, _ in SIGNALS) + "</div>", unsafe_allow_html=True)
+
+    card("우선 검토 자치구와 지원 방향", "신호와 시간 유형을 합친 지원 방향 예시")
+    top = t[t["구분"] == "우선 검토"]
+    cols = st.columns(max(len(top), 1), gap="medium")
+    for col, (g, r) in zip(cols, top.iterrows()):
+        sigs = [(name, hint) for c, name, _, hint in SIGNALS if r[c]]
+        items = "".join(f"<li><b>{name}</b>: {hint}</li>" for name, hint in sigs)
+        items += f'<li><b>{r["시간유형"]}</b>: {TYPE_HINT[r["시간유형"]]}</li>'
+        col.markdown(
+            f'<div class="type-card"><div class="type-name" style="color:{GU_COLOR[g]}">{g}'
+            f'<span>신호 {int(r["신호수"])}개</span></div>'
+            f'<div class="type-gus">순개업률 {r["순개업률"]:+.2f}%p · 매출 {r["매출증감률"]:+.1f}%</div>'
+            f'<ul class="rx-list">{items}</ul></div>', unsafe_allow_html=True)
+
+    watch = t[t["구분"] == "관찰"]
+    if len(watch):
+        lines = "".join(
+            f'<li><b>{g}</b> {", ".join(name for c, name, _, _ in SIGNALS if r[c])} · {r["시간유형"]}</li>'
+            for g, r in watch.iterrows())
+        st.markdown(f'<div class="summary"><div class="summary-title">관찰 대상 <span>(신호 1개)</span></div>'
+                    f'<ul>{lines}</ul></div>', unsafe_allow_html=True)
+
+    a, b = st.columns([3, 1])
+    with a:
+        note(f"기준 {yq_label(LATEST)} · 신호 기준과 지원 방향은 정책 검토를 위한 참고용 예시이며, "
+             "실제 지원 대상은 골목상권 단위 분석과 현장 확인이 필요합니다.")
+    with b:
+        out = t[["구분", "신호수", "위축", "매출감소", "전환부족", "시간유형", "순개업률", "매출증감률", "사분면유형"]]
+        st.download_button("종합 처방 표 내려받기 (CSV)", out.round(3).to_csv(index_label="자치구명").encode("utf-8-sig"),
+                           file_name=f"seoul_gu_prescription_{LATEST}.csv", mime="text/csv", key="rx_dl")
 
 
 # ─────────────────────────────────────────────────────────────
@@ -1015,8 +1020,7 @@ DEFAULTS = {
     "ov_ind": list(OV_IND)[0],
     "c1_gus": [], "c1_var": VAR_C1[0], "c1_mode": C1_MODES[0], "c1_base": QUARTERS[0], "c1_map_v": 0,
     "c2_gu": "강남구", "c2_base": QUARTERS[0], "c2_focus": None, "c2_v": 0, "c2_period": C2_PERIODS[0],
-    "c3_q": QUARTERS[-1], "c3_measure": "추정매출액", "c3_gus": [], "c3_mode": "구성비",
-    "c3_ft_unit": TIME_UNIT_OPTS[0], "c3_st_unit": TIME_UNIT_OPTS[0],
+    "c3_q": QUARTERS[-1], "c3_measure": "추정매출액",
 }
 for _k, _v in DEFAULTS.items():
     st.session_state[_k] = st.session_state.get(_k, _v)
@@ -1171,7 +1175,7 @@ st.session_state["page"] = st.session_state.get("page", "c1")
 nav_css()
 hero()
 overview()
-st.markdown('<div class="nav-prompt"><div class="nav-prompt-sub">진단 → 원인 신호 → 처방 순서로 살펴보세요. 버튼을 누르면 아래에 해당 분석이 펼쳐집니다</div></div>',
+st.markdown('<div class="nav-prompt"><div class="nav-prompt-sub">탭을 골라 세부 분석을 보고, 맨 아래 종합 처방에서 결론을 확인하세요</div></div>',
             unsafe_allow_html=True)
 _, *nav_cols, _ = st.columns([0.8, 3, 3, 3, 0.8], gap="small")
 for col, (key, label, _, _, _) in zip(nav_cols, NAV):
@@ -1180,3 +1184,4 @@ for col, (key, label, _, _, _) in zip(nav_cols, NAV):
                   type="primary" if st.session_state["page"] == key else "secondary")
 
 {k: fn for k, _, _, _, fn in NAV}[st.session_state["page"]]()
+prescription()
